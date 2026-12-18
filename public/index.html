@@ -15,12 +15,18 @@
   <span id="banner-text"></span>
   <button id="banner-close" type="button" aria-label="Dismiss">&times;</button>
 </div>
+<div id="ticker" class="ticker" hidden aria-label="World news"></div>
 <main id="app"></main>
 <aside id="drawer" class="drawer" hidden aria-label="Chat"></aside>
 <div id="modal" class="modal-back" hidden></div>
 <div id="busy" class="busy" hidden>
-  <div class="busy-box"><div class="spinner"></div><div id="busy-text"></div></div>
+  <div class="busy-box"><svg class="globe" viewBox="-50 -50 100 100" aria-hidden="true"><g transform="rotate(-18)">
+<circle class="ping" r="40"/><circle class="gl" r="40"/>
+<line class="gl" x1="-40" x2="40" y1="0" y2="0"/><path class="gl" d="M-37.4 -14 H37.4 M-37.4 14 H37.4 M-29 -27.5 H29 M-29 27.5 H29" fill="none"/>
+<ellipse class="mer" cx="0" cy="0" rx="40" ry="40" style="animation-delay:-0s"/><ellipse class="mer" cx="0" cy="0" rx="40" ry="40" style="animation-delay:-1s"/><ellipse class="mer" cx="0" cy="0" rx="40" ry="40" style="animation-delay:-2s"/><ellipse class="mer" cx="0" cy="0" rx="40" ry="40" style="animation-delay:-3s"/><ellipse class="mer" cx="0" cy="0" rx="40" ry="40" style="animation-delay:-4s"/><ellipse class="mer" cx="0" cy="0" rx="40" ry="40" style="animation-delay:-5s"/><line class="gl" x1="0" x2="0" y1="-40" y2="40"/></g></svg><div id="busy-text"></div></div>
 </div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="vendor/topojson-client.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
