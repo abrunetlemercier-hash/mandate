@@ -1,6 +1,6 @@
 # Mandate
 
-A local grand-strategy sim. You lead a real nation of today (type any country), one month per turn,
+A local grand-strategy sim. You lead a real nation of today (type any country), you choose how much time each turn covers,
 and every turn is played by an LLM: it writes what happens, moves the stats, plays foreign powers,
 and voices a scheming cast of ministers, generals, rivals and journalists you can message at any time.
 Original game, no hosted service, no API keys.
@@ -36,13 +36,34 @@ limit the turn fails with an error and your save is unchanged.
 
 - **New game**: a country and a difficulty (easy, normal, hard). The LLM builds the starting world from the
   country's real situation: stats, regions, factions, cast, foreign relations, open storylines.
-- **End turn**: write orders in plain language (or click a suggestion). One month passes.
+- **End turn**: write orders in plain language (or click a suggestion). The turn covers the span you pick:
+  1 week, 2 weeks (default), 1 month or 3 months. The game date is a day (`YYYY-MM-DD`) and advances
+  exactly that span (months are calendar months, the day clamped to the month's end). Short spans have
+  fewer events.
+- **Fresh mandate and elections**: a new game starts at the beginning of your term, just after you won the
+  last election (or took office by the country's real mechanism). `election` holds the next vote (type,
+  date from the real constitutional calendar, how power is won) and the polls, which move every turn. In
+  the six months before the vote the turns are campaign season. The turn that reaches the election date
+  resolves it: the engine decides that before calling the LLM and the LLM must return a result (else the
+  turn fails and the save is unchanged). A win starts a new term with a new date; a loss ends the game.
+- **World stage**: every turn the world moves on its own: 2 to 5 world news items (other countries'
+  elections, wars, deals, coups, disasters, markets), last 40 kept, each tagged with a country (ISO
+  alpha-2) so the front end can pin it on the world map (`public/vendor/` holds the map data, served
+  locally). Relations carry an ISO code and the office that speaks for that government.
+- **Diplomacy**: message any country's government (`POST /api/saves/:id/diplomacy`, `{ iso2, text }`).
+  The reply is voiced by that government's office (never a named real person), remembers the channel,
+  can move the relation score by up to 10 points, and is free (no turn passes). Governments may also
+  write to you first during a turn. A channel for a new country creates its relation.
 - **Chat**: message anyone in the cast. Time does not advance; they remember the conversation and their
   loyalty can move.
 - **Advisor**: the panel above Orders takes any question ("what are my three most urgent problems?") and
   returns a frank briefing from your Chief of Staff (or the cast member whose role matches): options,
-  trade-offs, who will object. No turn passes and nothing in the world changes; the last 30 answers are
-  saved with the game. Older saves without advisor history load as before.
+  trade-offs, who will object. No turn passes and nothing in the world changes; the last 50 entries are
+  saved with the game. **Review** (`mode: "review"`) critiques your drafted orders before you end the turn;
+  answers with concrete recommendations carry `proposedOrders` ("Use as orders"); and after every turn
+  the advisor adds a short unprompted turn brief.
+- **Saves from earlier versions** (v1: `YYYY-MM` dates, no election) migrate on load, in memory
+  (`src/migrate.ts`); the file is rewritten as v2 by the next turn. The first v2 turn fills the polls.
 - Region labels on the map are placed so they do not overlap; a thin line links a moved label to its dot.
 - The prompt stays the same size however long you play: the game keeps a rolling chronicle instead of
   sending the whole log.
@@ -61,5 +82,5 @@ npm test          # node:test via tsx, fake provider only, no LLM calls
 npm run typecheck # tsc --noEmit
 ```
 
-Design: `specs/001-mandate/` (spec, plan, tasks). The scenario brief (the game master's rules) is
+Design: `specs/001-mandate/`, `specs/002-advisor-map/`, `specs/003-world-stage/` (spec, plan, tasks). The scenario brief (the game master's rules) is
 `scenarios/nation-today.json`.

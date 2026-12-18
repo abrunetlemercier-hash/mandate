@@ -2,17 +2,21 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyAdvisor, applyChat, applyTurnResult, buildWorld } from "./apply.ts";
-import { advisorPrompt, chatPrompt, genesisPrompt, systemPrompt, turnPrompt } from "./prompts.ts";
+import { applyAdvisor, applyChat, applyDiplomacy, applyTurnResult, buildWorld } from "./apply.ts";
+import { isIso2, nameByIso } from "./countries.ts";
+import { addDays, isValidDate } from "./dates.ts";
+import { advisorPrompt, chatPrompt, diplomacyPrompt, genesisPrompt, systemPrompt, turnPrompt } from "./prompts.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import {
   AdvisorReplySchema,
+  DiplomacyReplySchema,
   ChatReplySchema,
   GenesisSchema,
   ScenarioSchema,
   TurnResultSchema,
   type Difficulty,
   type Scenario,
+  type Span,
   type WorldState,
 } from "./schema.ts";
 
@@ -52,21 +56,32 @@ export async function newGame(
     scenarioId: sc.id,
     country,
     difficulty: input.difficulty,
-    date: iso.slice(0, 7),
+    date: startDate(g.startDate, iso.slice(0, 10)),
     now: iso,
   });
 }
 
+/** The LLM picks the inauguration day; it must be a real date within the 120 days up to today, else today. */
+export function startDate(llm: string, today: string): string {
+  return isValidDate(llm) && llm <= today && llm >= addDays(today, -120) ? llm : today;
+}
+
 /** Returns a NEW state; the input is untouched, so a failed call leaves the caller's save as it was. */
-export async function playTurn(provider: LLMProvider, sc: Scenario, state: WorldState, orders: string): Promise<WorldState> {
+export async function playTurn(
+  provider: LLMProvider,
+  sc: Scenario,
+  state: WorldState,
+  orders: string,
+  span: Span = "fortnight",
+): Promise<WorldState> {
   if (state.gameOver.over) throw new GameError("this game is over", 409);
   const result = await provider.generate({
     system: systemPrompt(sc),
-    prompt: turnPrompt(sc, state, orders),
+    prompt: turnPrompt(sc, state, orders, span),
     schema: TurnResultSchema,
     schemaName: "TurnResult",
   });
-  const next = applyTurnResult(state, result);
+  const next = applyTurnResult(state, result, span);
   if (orders.trim()) next.log.push({ turn: next.turn, date: next.date, kind: "system", title: "Your orders", text: orders.trim() });
   return next;
 }
@@ -90,16 +105,46 @@ export async function sendMessage(
   return applyChat(state, characterId, text.trim(), reply);
 }
 
-/** Frank briefing from the player's adviser. No turn passes; returns a NEW state with the answer appended. */
-export async function askAdvisor(provider: LLMProvider, sc: Scenario, state: WorldState, question: string): Promise<WorldState> {
+/**
+ * Frank briefing from the player's adviser (mode "question") or a critique of drafted orders (mode "review").
+ * No turn passes; returns a NEW state with the answer appended.
+ */
+export async function askAdvisor(
+  provider: LLMProvider,
+  sc: Scenario,
+  state: WorldState,
+  question: string,
+  mode: "question" | "review" = "question",
+  orders = "",
+): Promise<WorldState> {
   const q = question.trim();
-  if (!q) throw new GameError("empty question");
+  const o = orders.trim();
+  if (mode === "review" ? !o : !q) throw new GameError(mode === "review" ? "no orders to review" : "empty question");
   const reply = await provider.generate({
     system: systemPrompt(sc),
-    prompt: advisorPrompt(sc, state, q),
+    prompt: advisorPrompt(sc, state, q, mode, o),
     schema: AdvisorReplySchema,
     schemaName: "AdvisorReply",
     timeoutMs: 120_000,
   });
-  return applyAdvisor(state, q, reply);
+  return applyAdvisor(state, mode === "review" ? q || "Review my orders" : q, reply, mode);
+}
+
+/** A message to a foreign government. Free: no turn passes. Creates the channel's relation when new. */
+export async function sendDiplomacy(provider: LLMProvider, sc: Scenario, state: WorldState, iso2: string, text: string): Promise<WorldState> {
+  if (!isIso2(iso2)) throw new GameError(`unknown country code: ${iso2}`, 404);
+  if (iso2 === state.countryIso2) throw new GameError("that is your own country");
+  const t = text.trim();
+  if (!t) throw new GameError("empty message");
+  const name = nameByIso(iso2);
+  const existing = state.relations.find((r) => r.iso2 === iso2);
+  const rel = existing ?? { country: name, iso2, score: 0, status: "neutral" as const, office: `Government of ${name}`, notes: [] };
+  const reply = await provider.generate({
+    system: systemPrompt(sc),
+    prompt: diplomacyPrompt(sc, state, rel, state.chats[`dip:${iso2}`] ?? [], t),
+    schema: DiplomacyReplySchema,
+    schemaName: "DiplomacyReply",
+    timeoutMs: 120_000,
+  });
+  return applyDiplomacy(state, iso2, t, reply);
 }

@@ -1,9 +1,15 @@
+import { cleanIso, isoByName, nameByIso } from "./countries.ts";
+import { addMonths, advanceDate, dateLabel, daysBetween, isValidDate } from "./dates.ts";
+import { LLMError } from "./providers/types.ts";
 import {
   clamp,
   clampPct,
   clampScore,
   type AdvisorReply,
   type Character,
+  type DiplomacyReply,
+  type Election,
+  type Span,
   type ChatReply,
   type Difficulty,
   type Genesis,
@@ -14,22 +20,16 @@ import {
   type WorldState,
 } from "./schema.ts";
 
+export { advanceDate };
 export const MEMORY_KEEP = 12;
+export const MAX_WORLD_NEWS = 40;
+export const MAX_NEWS_PER_TURN = 5;
+export const MAX_RELATION_NOTES = 8;
+export const MAX_RELATIONS = 40;
+export const MAX_POLLS = 6;
 export const MAX_CAST = 24;
 export const MAX_THREADS = 40;
 const MAX_CHAT_KEEP = 200;
-
-export function advanceDate(date: string): string {
-  const m = /^(\d{4})-(\d{2})$/.exec(date);
-  if (!m) throw new Error(`bad date ${date}`);
-  let y = Number(m[1]);
-  let mo = Number(m[2]) + 1;
-  if (mo > 12) {
-    mo = 1;
-    y += 1;
-  }
-  return `${y}-${String(mo).padStart(2, "0")}`;
-}
 
 function pushMemory(memory: string[], note: string | null | undefined): string[] {
   const t = typeof note === "string" ? note.trim() : "";
@@ -58,8 +58,22 @@ export function buildWorld(
   meta: { id: string; scenarioId: string; country: string; difficulty: Difficulty; date: string; now: string },
 ): WorldState {
   const s = g.stats;
+  const nextDate = isValidDate(g.election.nextDate) && g.election.nextDate > meta.date ? g.election.nextDate : addMonths(meta.date, 48);
+  const relations: Relation[] = [];
+  for (const r of g.relations) {
+    const iso2 = cleanIso(r.iso2) || isoByName(r.country);
+    if (iso2 && relations.some((x) => x.iso2 === iso2)) continue;
+    relations.push({
+      country: r.country,
+      iso2,
+      score: clampScore(r.score),
+      status: r.status,
+      office: r.office.trim() || `Government of ${r.country}`,
+      notes: r.notes.slice(-MAX_RELATION_NOTES),
+    });
+  }
   return {
-    version: 1,
+    version: 2,
     id: meta.id,
     createdAt: meta.now,
     updatedAt: meta.now,
@@ -69,6 +83,7 @@ export function buildWorld(
     playerTitle: g.playerTitle,
     turn: 0,
     date: meta.date,
+    countryIso2: cleanIso(g.countryIso2) || isoByName(meta.country),
     stats: {
       approval: clampPct(s.approval),
       stability: clampPct(s.stability),
@@ -80,7 +95,7 @@ export function buildWorld(
     regions: uniqueById(g.regions).map((r) => ({ ...r, x: clampPct(r.x), y: clampPct(r.y), unrest: clampPct(r.unrest) })),
     factions: uniqueById(g.factions).map((f) => ({ ...f, influence: clampPct(f.influence) })),
     cast: uniqueById(g.cast).slice(0, MAX_CAST).map((c) => cleanCharacter({ ...c, memory: [] })),
-    relations: g.relations.map((r) => ({ ...r, score: clampScore(r.score) })),
+    relations,
     threads: uniqueById(g.threads),
     chronicle: g.chronicle,
     log: [
@@ -89,8 +104,27 @@ export function buildWorld(
     chats: {},
     suggestions: g.suggestions.slice(0, 5),
     advisorLog: [],
+    election: cleanElection(g.election, nextDate),
+    lastElection: null,
+    worldNews: [],
     gameOver: { over: false, reason: "" },
   };
+}
+
+function cleanElection(e: { type: string; system: string; polls: Election["polls"] }, nextDate: string): Election {
+  return {
+    type: e.type,
+    nextDate,
+    system: e.system,
+    polls: e.polls.slice(0, MAX_POLLS).map((p) => ({ ...p, pct: clampPct(p.pct) })),
+  };
+}
+
+/** The date the turn ends on, and whether it reaches the next election. The engine asks this BEFORE calling the LLM. */
+export function turnWindow(state: WorldState, span: Span) {
+  const newDate = advanceDate(state.date, span);
+  const crossed = state.election.nextDate <= newDate;
+  return { newDate, crossed, campaign: !crossed && daysBetween(newDate, state.election.nextDate) <= 183 };
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -99,9 +133,12 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
  * Apply an LLM TurnResult to a state. Pure: never mutates `state`, never throws on odd values
  * (out-of-range numbers are clamped, unknown ids ignored or added as the plan says).
  */
-export function applyTurnResult(state: WorldState, r: TurnResult, now: string = new Date().toISOString()): WorldState {
+export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "fortnight", now: string = new Date().toISOString()): WorldState {
   const turn = state.turn + 1;
-  const date = advanceDate(state.date);
+  const { newDate: date, crossed } = turnWindow(state, span);
+  if (crossed && (!r.electionResult || !r.electionResult.held)) {
+    throw new LLMError(`the election of ${state.election.nextDate} falls in this turn but the result did not resolve it (electionResult missing or not held)`, JSON.stringify(r.electionResult));
+  }
 
   const d = r.statDeltas;
   const stats = {
@@ -152,17 +189,27 @@ export function applyTurnResult(state: WorldState, r: TurnResult, now: string = 
     cast.push(cleanCharacter(nc));
   }
 
-  const relations: Relation[] = state.relations.map((x) => ({ ...x }));
+  const relations: Relation[] = state.relations.map((x) => ({ ...x, notes: [...x.notes] }));
   for (const u of r.relationUpdates) {
-    const existing = relations.find((x) => same(x.country, u.country));
+    const code = cleanIso(u.iso2);
+    const existing = (code ? relations.find((x) => x.iso2 === code) : undefined) ?? relations.find((x) => same(x.country, u.country));
+    const note = typeof u.note === "string" ? u.note.trim() : "";
     if (existing) {
       if (u.score !== null && u.score !== undefined) existing.score = clampScore(u.score);
       if (u.status) existing.status = u.status;
-    } else if (u.country.trim()) {
+      if (u.office && u.office.trim()) existing.office = u.office.trim();
+      if (!existing.iso2 && (code || isoByName(existing.country))) existing.iso2 = code || isoByName(existing.country);
+      if (note) existing.notes = [...existing.notes, note].slice(-MAX_RELATION_NOTES);
+    } else if (u.country.trim() && relations.length < MAX_RELATIONS) {
+      const iso2 = code || isoByName(u.country);
+      if (!iso2) continue; // a new relation needs a country we can place on the map
       relations.push({
         country: u.country.trim(),
+        iso2,
         score: u.score === null || u.score === undefined ? 0 : clampScore(u.score),
         status: u.status ?? "neutral",
+        office: u.office?.trim() || `Government of ${u.country.trim()}`,
+        notes: note ? [note] : [],
       });
     }
   }
@@ -187,7 +234,7 @@ export function applyTurnResult(state: WorldState, r: TurnResult, now: string = 
 
   const log: LogEntry[] = [
     ...state.log,
-    { turn, date, kind: "turn", title: `${monthLabel(date)}`, text: r.narrative },
+    { turn, date, kind: "turn", title: dateLabel(date), text: r.narrative },
   ];
   for (const e of r.events) log.push({ turn, date, kind: "event", title: e.title, text: e.text });
 
@@ -199,6 +246,56 @@ export function applyTurnResult(state: WorldState, r: TurnResult, now: string = 
     log.push({ turn, date, kind: "message", title: `${who.name} (${who.role})`, text: m.text });
     chats[who.id] = [...(chats[who.id] ?? []), { from: "character" as const, text: m.text, turn }].slice(-MAX_CHAT_KEEP);
   }
+
+  // world news: the world moves on its own
+  const news = r.worldNews
+    .filter((n) => n.headline.trim())
+    .slice(0, MAX_NEWS_PER_TURN)
+    .map((n) => {
+      const iso2 = cleanIso(n.iso2) || isoByName(n.country);
+      return { turn, date, iso2, country: n.country.trim() || nameByIso(iso2), headline: n.headline.trim(), text: n.text.trim(), severity: n.severity };
+    });
+  for (const n of news) log.push({ turn, date, kind: "world", title: `${n.country}: ${n.headline}`, text: n.text });
+  const worldNews = [...state.worldNews, ...news].slice(-MAX_WORLD_NEWS);
+
+  // foreign governments writing first
+  const incoming = r.diplomaticMessages
+    .map((m) => ({ m, code: cleanIso(m.iso2) }))
+    .filter(({ m, code }) => code && m.text.trim() && relations.some((x) => x.iso2 === code)) // unknown country: ignored
+    .slice(0, 2);
+  for (const { m, code } of incoming) {
+    const rel = relations.find((x) => x.iso2 === code)!;
+    log.push({ turn, date, kind: "message", title: `${rel.country} (${rel.office})`, text: m.text });
+    const key = `dip:${code}`;
+    chats[key] = [...(chats[key] ?? []), { from: "character" as const, text: m.text, turn }].slice(-MAX_CHAT_KEEP);
+  }
+
+  // elections: the engine decided `crossed` before the LLM call; the LLM cannot move nextDate otherwise
+  let election: Election = cleanElection(r.election, state.election.nextDate);
+  if (election.polls.length < 3 && state.election.polls.length) election = { ...election, polls: state.election.polls };
+  let lastElection = state.lastElection;
+  let gameOver = { over: !!r.gameOver.over, reason: r.gameOver.reason };
+  if (crossed) {
+    const res = r.electionResult!;
+    const rows = res.results.slice(0, MAX_POLLS).map((x) => ({ party: x.party, pct: clampPct(x.pct), isPlayer: x.isPlayer }));
+    lastElection = { date: state.election.nextDate, won: res.won, summary: res.summary, results: rows };
+    log.push({ turn, date, kind: "election", title: res.won ? "Election won" : "Election lost", text: res.summary });
+    if (res.won) {
+      let next = r.election.nextDate;
+      if (!isValidDate(next) || next <= date) {
+        next = addMonths(state.election.nextDate, 48);
+        while (next <= date) next = addMonths(next, 48);
+      }
+      election = { ...election, nextDate: next };
+    } else {
+      gameOver = { over: true, reason: res.summary };
+    }
+  }
+
+  const brief = r.advisorBrief.trim();
+  const advisorLog = brief
+    ? [...state.advisorLog.map((e) => ({ ...e })), { question: "Turn brief", answer: brief, turn, date, kind: "brief" as const, proposedOrders: null }].slice(-MAX_ADVISOR_KEEP)
+    : state.advisorLog.map((e) => ({ ...e }));
 
   return {
     ...state,
@@ -215,7 +312,11 @@ export function applyTurnResult(state: WorldState, r: TurnResult, now: string = 
     log,
     chats,
     suggestions: r.suggestions.filter((s) => s.trim()).slice(0, 5),
-    gameOver: { over: !!r.gameOver.over, reason: r.gameOver.reason },
+    advisorLog,
+    election,
+    lastElection,
+    worldNews,
+    gameOver,
   };
 }
 
@@ -248,16 +349,50 @@ export function applyChat(
   return { ...state, updatedAt: now, cast, chats };
 }
 
-export const MAX_ADVISOR_KEEP = 30;
+export const MAX_ADVISOR_KEEP = 50;
 
-/** Appends an advisor answer. Turn and date untouched. Returns a new state. */
-export function applyAdvisor(state: WorldState, question: string, reply: AdvisorReply, now: string = new Date().toISOString()): WorldState {
-  const advisorLog = [...state.advisorLog.map((e) => ({ ...e })), { question, answer: reply.answer, turn: state.turn, date: state.date }].slice(-MAX_ADVISOR_KEEP);
+/** Appends an advisor answer (question or review). Turn and date untouched. Returns a new state. */
+export function applyAdvisor(
+  state: WorldState,
+  question: string,
+  reply: AdvisorReply,
+  kind: "question" | "review" = "question",
+  now: string = new Date().toISOString(),
+): WorldState {
+  const proposed = reply.proposedOrders?.trim() ? reply.proposedOrders.trim().slice(0, 4000) : null;
+  const advisorLog = [
+    ...state.advisorLog.map((e) => ({ ...e })),
+    { question, answer: reply.answer, turn: state.turn, date: state.date, kind, proposedOrders: proposed },
+  ].slice(-MAX_ADVISOR_KEEP);
   return { ...state, updatedAt: now, advisorLog };
 }
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-export function monthLabel(date: string): string {
-  const [y, m] = date.split("-");
-  return `${MONTHS[Number(m) - 1] ?? m} ${y}`;
+/** A diplomatic exchange. Creates the channel's relation when missing; no time passes. */
+export function applyDiplomacy(
+  state: WorldState,
+  iso2: string,
+  playerText: string,
+  reply: DiplomacyReply,
+  now: string = new Date().toISOString(),
+): WorldState {
+  const relations: Relation[] = state.relations.map((x) => ({ ...x, notes: [...x.notes] }));
+  let rel = relations.find((x) => x.iso2 === iso2);
+  if (!rel) {
+    const name = nameByIso(iso2);
+    if (!name) throw new Error(`unknown country ${iso2}`);
+    rel = { country: name, iso2, score: 0, status: "neutral", office: `Government of ${name}`, notes: [] };
+    relations.push(rel);
+  }
+  rel.score = clampScore(rel.score + clamp(reply.scoreDelta, -10, 10));
+  const note = reply.note?.trim();
+  if (note) rel.notes = [...rel.notes, note].slice(-MAX_RELATION_NOTES);
+  const chats: WorldState["chats"] = {};
+  for (const [k, v] of Object.entries(state.chats)) chats[k] = v.map((m) => ({ ...m }));
+  const key = `dip:${iso2}`;
+  chats[key] = [
+    ...(chats[key] ?? []),
+    { from: "player" as const, text: playerText, turn: state.turn },
+    { from: "character" as const, text: reply.reply, turn: state.turn },
+  ].slice(-MAX_CHAT_KEEP);
+  return { ...state, updatedAt: now, relations, chats };
 }

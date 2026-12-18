@@ -1,0 +1,318 @@
+{
+ "version": 1,
+ "id": "123e4567-e89b-42d3-a456-426614174000",
+ "createdAt": "2026-03-01T00:00:00.000Z",
+ "updatedAt": "2026-12-01T00:00:00.000Z",
+ "scenarioId": "nation-today",
+ "country": "Germany",
+ "difficulty": "normal",
+ "playerTitle": "President of Testland",
+ "turn": 2,
+ "date": "2027-01",
+ "stats": {
+  "approval": 57,
+  "stability": 60,
+  "economy": 54,
+  "security": 65,
+  "diplomacy": 43,
+  "treasury": 11
+ },
+ "regions": [
+  {
+   "id": "r1",
+   "name": "Region 1",
+   "x": 10,
+   "y": 10,
+   "control": "government",
+   "unrest": 20,
+   "note": "Note for region 1"
+  },
+  {
+   "id": "r2",
+   "name": "Region 2",
+   "x": 19,
+   "y": 27,
+   "control": "government",
+   "unrest": 21,
+   "note": "Note for region 2"
+  },
+  {
+   "id": "r3",
+   "name": "Region 3",
+   "x": 28,
+   "y": 44,
+   "control": "government",
+   "unrest": 22,
+   "note": "Note for region 3"
+  },
+  {
+   "id": "r4",
+   "name": "Region 4",
+   "x": 37,
+   "y": 61,
+   "control": "government",
+   "unrest": 23,
+   "note": "Note for region 4"
+  },
+  {
+   "id": "r5",
+   "name": "Region 5",
+   "x": 46,
+   "y": 78,
+   "control": "government",
+   "unrest": 24,
+   "note": "Note for region 5"
+  },
+  {
+   "id": "r6",
+   "name": "Region 6",
+   "x": 55,
+   "y": 15,
+   "control": "government",
+   "unrest": 25,
+   "note": "Note for region 6"
+  },
+  {
+   "id": "r7",
+   "name": "Region 7",
+   "x": 64,
+   "y": 32,
+   "control": "government",
+   "unrest": 26,
+   "note": "Note for region 7"
+  },
+  {
+   "id": "r8",
+   "name": "Region 8",
+   "x": 73,
+   "y": 49,
+   "control": "government",
+   "unrest": 27,
+   "note": "Note for region 8"
+  },
+  {
+   "id": "r9",
+   "name": "Region 9",
+   "x": 82,
+   "y": 66,
+   "control": "government",
+   "unrest": 28,
+   "note": "Note for region 9"
+  },
+  {
+   "id": "r10",
+   "name": "Region 10",
+   "x": 11,
+   "y": 83,
+   "control": "government",
+   "unrest": 29,
+   "note": "Note for region 10"
+  }
+ ],
+ "factions": [
+  {
+   "id": "f1",
+   "name": "Unions",
+   "stance": "neutral",
+   "influence": 40,
+   "agenda": "Unions want their share"
+  },
+  {
+   "id": "f2",
+   "name": "Industrialists",
+   "stance": "neutral",
+   "influence": 45,
+   "agenda": "Industrialists want their share"
+  },
+  {
+   "id": "f3",
+   "name": "Army",
+   "stance": "neutral",
+   "influence": 50,
+   "agenda": "Army want their share"
+  },
+  {
+   "id": "f4",
+   "name": "Opposition",
+   "stance": "neutral",
+   "influence": 55,
+   "agenda": "Opposition want their share"
+  }
+ ],
+ "cast": [
+  {
+   "id": "c1",
+   "name": "Minister 1",
+   "role": "Role 1",
+   "loyalty": 50,
+   "mood": "wary",
+   "bio": "Bio of minister 1",
+   "memory": []
+  },
+  {
+   "id": "c2",
+   "name": "Minister 2",
+   "role": "Role 2",
+   "loyalty": 51,
+   "mood": "wary",
+   "bio": "Bio of minister 2",
+   "memory": []
+  },
+  {
+   "id": "c3",
+   "name": "Minister 3",
+   "role": "Role 3",
+   "loyalty": 52,
+   "mood": "wary",
+   "bio": "Bio of minister 3",
+   "memory": []
+  },
+  {
+   "id": "c4",
+   "name": "Minister 4",
+   "role": "Role 4",
+   "loyalty": 53,
+   "mood": "wary",
+   "bio": "Bio of minister 4",
+   "memory": []
+  },
+  {
+   "id": "c5",
+   "name": "Minister 5",
+   "role": "Role 5",
+   "loyalty": 54,
+   "mood": "wary",
+   "bio": "Bio of minister 5",
+   "memory": []
+  },
+  {
+   "id": "c6",
+   "name": "Minister 6",
+   "role": "Role 6",
+   "loyalty": 55,
+   "mood": "wary",
+   "bio": "Bio of minister 6",
+   "memory": []
+  },
+  {
+   "id": "c7",
+   "name": "Minister 7",
+   "role": "Role 7",
+   "loyalty": 56,
+   "mood": "wary",
+   "bio": "Bio of minister 7",
+   "memory": []
+  }
+ ],
+ "relations": [
+  {
+   "country": "France",
+   "score": 40,
+   "status": "friendly"
+  },
+  {
+   "country": "United States",
+   "score": 20,
+   "status": "neutral"
+  },
+  {
+   "country": "Russia",
+   "score": -60,
+   "status": "hostile"
+  },
+  {
+   "country": "Atlantis",
+   "score": 0,
+   "status": "neutral"
+  }
+ ],
+ "threads": [
+  {
+   "id": "t1",
+   "title": "Storyline 1",
+   "status": "open",
+   "summary": "Summary 1"
+  },
+  {
+   "id": "t2",
+   "title": "Storyline 2",
+   "status": "open",
+   "summary": "Summary 2"
+  },
+  {
+   "id": "t3",
+   "title": "Storyline 3",
+   "status": "open",
+   "summary": "Summary 3"
+  }
+ ],
+ "chronicle": "Testland continues its mandate.",
+ "log": [
+  {
+   "turn": 0,
+   "date": "2026-03",
+   "kind": "turn",
+   "title": "President of Testland: the mandate begins",
+   "text": "You take office in Testland."
+  },
+  {
+   "turn": 1,
+   "date": "2026-12",
+   "kind": "turn",
+   "title": "December 2026",
+   "text": "A quiet month passes in Testland."
+  },
+  {
+   "turn": 1,
+   "date": "2026-12",
+   "kind": "event",
+   "title": "Budget talks",
+   "text": "The cabinet argues about the budget."
+  },
+  {
+   "turn": 2,
+   "date": "2027-01",
+   "kind": "turn",
+   "title": "January 2027",
+   "text": "A quiet month passes in Testland."
+  },
+  {
+   "turn": 2,
+   "date": "2027-01",
+   "kind": "event",
+   "title": "Budget talks",
+   "text": "The cabinet argues about the budget."
+  }
+ ],
+ "chats": {
+  "c1": [
+   {
+    "from": "player",
+    "text": "hi",
+    "turn": 1
+   },
+   {
+    "from": "character",
+    "text": "hello",
+    "turn": 1
+   }
+  ]
+ },
+ "suggestions": [
+  "Continue",
+  "Reshuffle",
+  "Travel"
+ ],
+ "advisorLog": [
+  {
+   "question": "What now?",
+   "answer": "Hold the line.",
+   "turn": 2,
+   "date": "2027-01"
+  }
+ ],
+ "gameOver": {
+  "over": false,
+  "reason": ""
+ }
+}

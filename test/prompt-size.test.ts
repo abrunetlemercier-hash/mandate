@@ -14,7 +14,7 @@ const LONG = "The minister delivered a long and winding account of the situation
 describe("SC7: prompt size stays bounded", () => {
   it("turn prompt at turn 200 is within 1.5x of the prompt at turn 5", async () => {
     const p = new FakeProvider();
-    let s = makeState();
+    let s = makeState({ election: { ...makeState().election, nextDate: "2090-01-01" } });
     let size5 = 0;
     for (let i = 1; i <= 200; i++) {
       if (i === 5) {
@@ -30,6 +30,10 @@ describe("SC7: prompt size stays bounded", () => {
             castUpdates: [{ id: "c1", loyalty: 50, mood: "tense", memoryNote: `memory ${i}: ${"detail ".repeat(10)}` }],
             threadUpdates: [{ id: `t-${i}`, title: `Thread ${i}`, status: "resolved", summary: "wrapped up after a long fight" }],
             messages: [{ characterId: "c2", text: LONG }],
+            worldNews: [1, 2, 3, 4, 5].map((n) => ({ iso2: "FR", country: "France", headline: `Headline ${i}-${n} ${LONG}`, text: LONG, severity: "minor" })),
+            advisorBrief: LONG,
+            diplomaticMessages: [{ iso2: "US", text: LONG }],
+            relationUpdates: [{ country: "France", iso2: "FR", score: 10, status: null, office: null, note: `note ${i} ${LONG}` }],
             chronicle: "Chronicle. ".repeat(100),
           }),
         ),
@@ -45,6 +49,8 @@ describe("SC7: prompt size stays bounded", () => {
     await playTurn(p, sc, s, "Raise teachers' salaries 5%.");
     assert.ok(p.lastPrompt.length <= size5 * 1.5);
     assert.ok(!p.lastPrompt.includes("memory 1:"), "old memory notes must not be sent");
+    assert.ok(s.worldNews.length === 40 && s.relations.length <= 40);
+    assert.ok(!p.lastPrompt.includes("Headline 1-1"), "old world news must not be sent");
   });
 
   it("chat prompt stays bounded too, and the system prompt does not depend on state", () => {

@@ -58,14 +58,28 @@ export function fakeGenesis() {
     bio: `Bio of minister ${i + 1}`,
     memory: [] as string[],
   }));
-  const relations = ["Neighbourland", "Bigpower", "Tradeland", "Farland", "Oilstate", "Smallbloc", "Rival"].map((country, i) => ({
-    country,
+  const relations = [
+    ["Neighbourland", "BE"],
+    ["Bigpower", "US"],
+    ["Tradeland", "NL"],
+    ["Farland", "JP"],
+    ["Oilstate", "NO"],
+    ["Smallbloc", "LU"],
+    ["Rival", "RU"],
+  ].map(([country, iso2], i) => ({
+    country: country!,
+    iso2: iso2!,
     score: i * 10 - 30,
     status: "neutral" as const,
+    office: `Office of the ${country} Government`,
+    notes: [] as string[],
   }));
   const threads = [1, 2, 3].map((i) => ({ id: `t${i}`, title: `Storyline ${i}`, status: "open" as const, summary: `Summary ${i}` }));
   return {
     playerTitle: "President of Testland",
+    countryIso2: "DE",
+    startDate: "2026-12-01",
+    election: fakeElection(),
     stats: { approval: 55, stability: 60, economy: 50, security: 65, diplomacy: 45, treasury: 12 },
     regions,
     factions,
@@ -75,6 +89,20 @@ export function fakeGenesis() {
     chronicle: "Testland starts its mandate.",
     openingNarrative: "You take office in Testland.",
     suggestions: ["Address the nation", "Meet the cabinet", "Audit the budget"],
+  };
+}
+
+export function fakeElection(over: Record<string, unknown> = {}) {
+  return {
+    type: "General election",
+    nextDate: "2030-09-01",
+    system: "Parliament elected by proportional vote.",
+    polls: [
+      { party: "Government Party", leader: "Fictional Leader", pct: 36, isPlayer: true },
+      { party: "Opposition Party", leader: "Rival Leader", pct: 33, isPlayer: false },
+      { party: "Greens", leader: "Green Leader", pct: 15, isPlayer: false },
+    ],
+    ...over,
   };
 }
 
@@ -90,6 +118,14 @@ export function fakeTurn(over: Record<string, unknown> = {}) {
     relationUpdates: [],
     threadUpdates: [],
     messages: [],
+    worldNews: [
+      { iso2: "FR", country: "France", headline: "Paris reshuffles its cabinet", text: "A government reshuffle follows a budget row.", severity: "minor" },
+      { iso2: "US", country: "United States", headline: "Markets wobble on tariff talk", text: "Equities fall two percent in a day.", severity: "major" },
+    ],
+    election: fakeElection(),
+    electionResult: null,
+    advisorBrief: "Approval is steady and the economy is edging up. Watch the budget talks: the unions are restless and the treasury is thin.",
+    diplomaticMessages: [],
     chronicle: "Testland continues its mandate.",
     suggestions: ["Continue", "Reshuffle", "Travel"],
     gameOver: { over: false, reason: "" },
@@ -101,6 +137,7 @@ function defaultFor(schemaName: string, call: number): unknown {
   if (schemaName === "Genesis") return fakeGenesis();
   if (schemaName === "TurnResult") return fakeTurn();
   if (schemaName === "ChatReply") return { reply: `Reply number ${call}.`, memoryNote: "The president spoke to me.", loyaltyDelta: 1 };
-  if (schemaName === "AdvisorReply") return { answer: `Advice number ${call}: **hold** the line.` };
+  if (schemaName === "AdvisorReply") return { answer: `Advice number ${call}: **hold** the line.`, proposedOrders: null };
+  if (schemaName === "DiplomacyReply") return { reply: `Message ${call} from the office: we take note.`, scoreDelta: 2, note: "The player reached out." };
   return {};
 }

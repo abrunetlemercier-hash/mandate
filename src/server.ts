@@ -3,11 +3,12 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
-import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendMessage } from "./engine.ts";
+import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendDiplomacy, sendMessage } from "./engine.ts";
 import { LLMError } from "./providers/types.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import { makeProvider } from "./providers/index.ts";
-import { DifficultySchema, SettingsSchema, type Settings } from "./schema.ts";
+import type { WorldState } from "./schema.ts";
+import { DifficultySchema, SettingsSchema, SpanSchema, type Settings } from "./schema.ts";
 import { BadIdError, Store } from "./store.ts";
 
 const HOST = "127.0.0.1";
@@ -34,8 +35,15 @@ class HttpError extends Error {
 }
 
 const NewGameBody = z.object({ country: z.string().trim().min(1).max(60), difficulty: DifficultySchema }).strict();
-const TurnBody = z.object({ orders: z.string().max(4000) }).strict();
-const AdvisorBody = z.object({ question: z.string().trim().min(1).max(2000) }).strict();
+const TurnBody = z.object({ orders: z.string().max(4000), span: SpanSchema.default("fortnight") }).strict();
+const AdvisorBody = z
+  .object({
+    question: z.string().trim().max(2000).default(""),
+    mode: z.enum(["question", "review"]).default("question"),
+    orders: z.string().max(4000).default(""),
+  })
+  .strict();
+const DiplomacyBody = z.object({ iso2: z.string().regex(/^[A-Z]{2}$/), text: z.string().trim().min(1).max(2000) }).strict();
 const ChatBody = z.object({ characterId: z.string().min(1).max(100), text: z.string().trim().min(1).max(2000) }).strict();
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -99,7 +107,7 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       }
       throw new HttpError(405, "method not allowed");
     }
-    const m = /^\/api\/saves\/([^/]+)(?:\/(turn|chat|advisor))?$/.exec(path);
+    const m = /^\/api\/saves\/([^/]+)(?:\/(turn|chat|advisor|diplomacy))?$/.exec(path);
     if (!m) throw new HttpError(404, "not found");
     const id = m[1]!;
     const action = m[2];
@@ -118,7 +126,14 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
     }
     if (method !== "POST") throw new HttpError(405, "method not allowed");
     const raw = await readJson(req);
-    const body = action === "turn" ? parseBody(TurnBody, raw) : action === "advisor" ? parseBody(AdvisorBody, raw) : parseBody(ChatBody, raw);
+    const body =
+      action === "turn"
+        ? parseBody(TurnBody, raw)
+        : action === "advisor"
+          ? parseBody(AdvisorBody, raw)
+          : action === "diplomacy"
+            ? parseBody(DiplomacyBody, raw)
+            : parseBody(ChatBody, raw);
     if (busy.has(id)) throw new HttpError(409, "this save is busy with another request");
     busy.add(id);
     try {
@@ -127,12 +142,20 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       const sc = await loadScenario(state.scenarioId);
       const provider = providerFor(await store.getSettings());
       // engine returns a new state; the save is only replaced after success (SC4)
-      const next =
-        action === "turn"
-          ? await playTurn(provider, sc, state, (body as z.infer<typeof TurnBody>).orders)
-          : action === "advisor"
-            ? await askAdvisor(provider, sc, state, (body as z.infer<typeof AdvisorBody>).question)
-            : await sendMessage(provider, sc, state, (body as z.infer<typeof ChatBody>).characterId, (body as z.infer<typeof ChatBody>).text);
+      let next: WorldState;
+      if (action === "turn") {
+        const b = body as z.infer<typeof TurnBody>;
+        next = await playTurn(provider, sc, state, b.orders, b.span);
+      } else if (action === "advisor") {
+        const b = body as z.infer<typeof AdvisorBody>;
+        next = await askAdvisor(provider, sc, state, b.question, b.mode, b.orders);
+      } else if (action === "diplomacy") {
+        const b = body as z.infer<typeof DiplomacyBody>;
+        next = await sendDiplomacy(provider, sc, state, b.iso2, b.text);
+      } else {
+        const b = body as z.infer<typeof ChatBody>;
+        next = await sendMessage(provider, sc, state, b.characterId, b.text);
+      }
       await store.put(next);
       return send(res, 200, next);
     } finally {

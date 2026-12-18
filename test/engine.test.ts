@@ -19,11 +19,13 @@ describe("engine", () => {
     assert.equal(w.country, "Testland");
     assert.equal(w.difficulty, "hard");
     assert.equal(w.turn, 0);
-    assert.equal(w.date, "2026-12");
+    assert.equal(w.date, "2026-12-01"); // the genesis startDate, within 120 days of today
+    assert.equal(w.countryIso2, "DE");
+    assert.equal(w.election.nextDate, "2030-09-01");
     assert.equal(w.regions.length, 10);
     assert.match(w.id, /^[0-9a-f-]{36}$/);
     assert.match(p.lastPrompt, /Testland/);
-    assert.match(p.lastPrompt, /2026-12/);
+    assert.match(p.lastPrompt, /2026-12-18/);
   });
 
   it("SC3: a turn with orders applies deltas, keeps stats in range and puts the orders in the prompt", async () => {

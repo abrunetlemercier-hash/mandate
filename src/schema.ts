@@ -20,6 +20,13 @@ export const RelationStatusSchema = z.enum(RELATION_STATUS);
 export const ThreadStatusSchema = z.enum(THREAD_STATUS);
 export const DifficultySchema = z.enum(DIFFICULTY);
 
+const DATE = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/);
+const SPAN = ["week", "fortnight", "month", "quarter"] as const;
+export const SpanSchema = z.enum(SPAN);
+export type Span = z.infer<typeof SpanSchema>;
+const SEVERITY = ["minor", "major", "crisis"] as const;
+export const SeveritySchema = z.enum(SEVERITY);
+
 function shapes(ranged: boolean) {
   const pct = ranged ? z.number().min(0).max(100) : z.number();
   const score = ranged ? z.number().min(-100).max(100) : z.number();
@@ -68,11 +75,24 @@ function shapes(ranged: boolean) {
   const Relation = z
     .object({
       country: z.string().min(1),
+      iso2: ranged ? z.string().regex(/^([A-Z]{2})?$/) : z.string(),
       score,
       status: RelationStatusSchema,
+      office: z.string(),
+      notes: z.array(z.string()),
     })
     .strict();
-  return { Stats, Region, Faction, Character, Relation };
+  const Poll = z.object({ party: z.string(), leader: z.string(), pct, isPlayer: z.boolean() }).strict();
+  const Election = z
+    .object({
+      type: z.string(),
+      nextDate: ranged ? DATE : z.string(),
+      system: z.string(),
+      polls: ranged ? z.array(Poll).max(6) : z.array(Poll),
+    })
+    .strict();
+  const ResultRow = z.object({ party: z.string(), pct, isPlayer: z.boolean() }).strict();
+  return { Stats, Region, Faction, Character, Relation, Election, ResultRow };
 }
 
 const ranged = shapes(true);
@@ -83,6 +103,25 @@ export const RegionSchema = ranged.Region;
 export const FactionSchema = ranged.Faction;
 export const CharacterSchema = ranged.Character;
 export const RelationSchema = ranged.Relation;
+export const ElectionSchema = ranged.Election;
+export const PollSchema = ranged.Election.shape.polls.element;
+export const ResultRowSchema = ranged.ResultRow;
+
+export const WorldNewsSchema = z
+  .object({
+    turn: z.number().int(),
+    date: z.string(),
+    iso2: z.string(),
+    country: z.string(),
+    headline: z.string(),
+    text: z.string(),
+    severity: SeveritySchema,
+  })
+  .strict();
+
+export const LastElectionSchema = z
+  .object({ date: DATE, won: z.boolean(), summary: z.string(), results: z.array(ranged.ResultRow) })
+  .strict();
 
 export const ThreadSchema = z
   .object({
@@ -97,7 +136,7 @@ export const LogEntrySchema = z
   .object({
     turn: z.number().int(),
     date: z.string(),
-    kind: z.enum(["turn", "event", "message", "system"]),
+    kind: z.enum(["turn", "event", "message", "system", "world", "election"]),
     title: z.string(),
     text: z.string(),
   })
@@ -117,6 +156,8 @@ export const AdvisorEntrySchema = z
     answer: z.string(),
     turn: z.number().int(),
     date: z.string(),
+    kind: z.enum(["question", "review", "brief"]),
+    proposedOrders: z.string().nullable(),
   })
   .strict();
 
@@ -124,7 +165,7 @@ export const GameOverSchema = z.object({ over: z.boolean(), reason: z.string() }
 
 export const WorldStateSchema = z
   .object({
-    version: z.literal(1),
+    version: z.literal(2),
     id: z.string(),
     createdAt: z.string(),
     updatedAt: z.string(),
@@ -133,7 +174,8 @@ export const WorldStateSchema = z
     difficulty: DifficultySchema,
     playerTitle: z.string(),
     turn: z.number().int().min(0),
-    date: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+    date: DATE,
+    countryIso2: z.string().regex(/^([A-Z]{2})?$/),
     stats: ranged.Stats,
     regions: z.array(ranged.Region),
     factions: z.array(ranged.Faction),
@@ -145,6 +187,9 @@ export const WorldStateSchema = z
     chats: z.record(z.string(), z.array(ChatMessageSchema)),
     suggestions: z.array(z.string()),
     advisorLog: z.array(AdvisorEntrySchema),
+    election: ranged.Election,
+    lastElection: LastElectionSchema.nullable(),
+    worldNews: z.array(WorldNewsSchema),
     gameOver: GameOverSchema,
   })
   .strict();
@@ -156,6 +201,9 @@ export const WorldStateSchema = z
 export const GenesisSchema = z
   .object({
     playerTitle: z.string().min(1),
+    countryIso2: z.string(),
+    startDate: z.string(),
+    election: loose.Election,
     stats: loose.Stats,
     regions: z.array(loose.Region),
     factions: z.array(loose.Faction),
@@ -220,8 +268,11 @@ export const TurnResultSchema = z
       z
         .object({
           country: z.string(),
+          iso2: z.string().nullable(),
           score: z.number().nullable(),
           status: RelationStatusSchema.nullable(),
+          office: z.string().nullable(),
+          note: z.string().nullable(),
         })
         .strict(),
     ),
@@ -229,6 +280,15 @@ export const TurnResultSchema = z
     messages: z.array(z.object({ characterId: z.string(), text: z.string() }).strict()),
     chronicle: z.string(),
     suggestions: z.array(z.string()),
+    worldNews: z
+      .array(z.object({ iso2: z.string(), country: z.string(), headline: z.string(), text: z.string(), severity: SeveritySchema }).strict()),
+    election: loose.Election,
+    electionResult: z
+      .object({ held: z.boolean(), won: z.boolean(), summary: z.string(), results: z.array(loose.ResultRow) })
+      .strict()
+      .nullable(),
+    advisorBrief: z.string(),
+    diplomaticMessages: z.array(z.object({ iso2: z.string(), text: z.string() }).strict()),
     gameOver: GameOverSchema,
   })
   .strict();
@@ -241,7 +301,11 @@ export const ChatReplySchema = z
   })
   .strict();
 
-export const AdvisorReplySchema = z.object({ answer: z.string().min(1) }).strict();
+export const AdvisorReplySchema = z.object({ answer: z.string().min(1), proposedOrders: z.string().nullable() }).strict();
+
+export const DiplomacyReplySchema = z
+  .object({ reply: z.string().min(1), scoreDelta: z.number(), note: z.string().nullable() })
+  .strict();
 
 export const SettingsSchema = z
   .object({
@@ -262,6 +326,7 @@ export const ScenarioSchema = z
     turnGuidance: z.string(),
     chatGuidance: z.string(),
     advisorGuidance: z.string(),
+    diplomacyGuidance: z.string(),
   })
   .strict();
 
@@ -278,6 +343,9 @@ export type Genesis = z.infer<typeof GenesisSchema>;
 export type TurnResult = z.infer<typeof TurnResultSchema>;
 export type AdvisorEntry = z.infer<typeof AdvisorEntrySchema>;
 export type AdvisorReply = z.infer<typeof AdvisorReplySchema>;
+export type DiplomacyReply = z.infer<typeof DiplomacyReplySchema>;
+export type Election = z.infer<typeof ElectionSchema>;
+export type WorldNews = z.infer<typeof WorldNewsSchema>;
 export type ChatReply = z.infer<typeof ChatReplySchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
 export type Scenario = z.infer<typeof ScenarioSchema>;

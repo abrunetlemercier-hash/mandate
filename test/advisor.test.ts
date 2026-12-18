@@ -34,34 +34,23 @@ describe("advisor", () => {
     assert.match(advisorPrompt(sc, named, "q"), /Minister 3/);
   });
 
-  it("caps advisorLog at 30, newest kept", async () => {
+  it("keeps the advisor log under its cap (50), newest kept", async () => {
     let s = makeState();
-    for (let i = 0; i < 33; i++) s = await askAdvisor(new FakeProvider(), sc, s, `q${i}`);
-    assert.equal(s.advisorLog.length, 30);
+    for (let i = 0; i < 53; i++) s = await askAdvisor(new FakeProvider(), sc, s, `q${i}`);
+    assert.equal(s.advisorLog.length, 50);
     assert.equal(s.advisorLog[0]!.question, "q3");
-    assert.equal(s.advisorLog[29]!.question, "q32");
+    assert.equal(s.advisorLog[49]!.question, "q52");
   });
 
   it("prompt stays bounded: last 5 entries, long answers truncated, no log or chats", () => {
     const big = "x".repeat(50_000);
-    const log = Array.from({ length: 30 }, (_, i) => ({ question: `question-${i}`, answer: big, turn: 0, date: "2026-03" }));
+    const log = Array.from({ length: 30 }, (_, i) => ({ question: `question-${i}`, answer: big, turn: 0, date: "2026-03-01", kind: "question" as const, proposedOrders: null }));
     const s = makeState({ advisorLog: log, chats: { c1: [{ from: "player", text: big, turn: 0 }] } });
     const prompt = advisorPrompt(sc, s, "now");
     assert.ok(prompt.length < 30_000, `prompt is ${prompt.length} chars`);
     assert.ok(prompt.includes("question-29") && prompt.includes("question-25"));
     assert.ok(!prompt.includes("question-24"));
     assert.ok(!prompt.includes("openingNarrative"));
-  });
-
-  it("old saves without advisorLog load with []", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "mandate-adv-"));
-    const store = new Store(dir);
-    await store.init();
-    const { advisorLog: _drop, ...old } = makeState();
-    await writeFile(join(store.saves, `${UUID}.json`), JSON.stringify(old));
-    const loaded = await store.get(UUID);
-    assert.deepEqual(loaded!.advisorLog, []);
-    assert.equal((await store.list()).length, 1);
   });
 
   it("HTTP: advisor endpoint saves the answer, validates input, shares the busy lock", async () => {

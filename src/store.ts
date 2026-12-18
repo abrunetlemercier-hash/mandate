@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { migrate } from "./migrate.ts";
 import { DEFAULT_SETTINGS, SettingsSchema, WorldStateSchema, type Settings, type WorldState } from "./schema.ts";
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,9 +68,8 @@ export class Store {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw e;
     }
-    const data = JSON.parse(raw);
-    // saves made before the advisor existed: backfill rather than loosen the schema
-    if (data && typeof data === "object" && !Array.isArray(data) && !("advisorLog" in data)) data.advisorLog = [];
+    // older saves migrate in memory; the file is only rewritten by the next successful put
+    const data = migrate(JSON.parse(raw));
     return WorldStateSchema.parse(data);
   }
 

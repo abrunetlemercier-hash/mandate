@@ -1,5 +1,6 @@
-import type { Character, ChatMessage, Difficulty, Scenario, WorldState } from "./schema.ts";
-import { advanceDate, monthLabel } from "./apply.ts";
+import { turnWindow } from "./apply.ts";
+import { dateLabel, SPAN_LABEL } from "./dates.ts";
+import type { Character, ChatMessage, Difficulty, Relation, Scenario, Span, WorldState } from "./schema.ts";
 
 const TURN_MEMORY_NOTES = 5;
 const RECENT_TURNS = 3;
@@ -8,6 +9,9 @@ const RECENT_RESOLVED_THREADS = 3;
 const CHAT_LINES = 10;
 const ADVISOR_HISTORY = 5;
 const ADVISOR_ANSWER_CHARS = 1500;
+const NEWS_HEADLINES = 8;
+const HEADLINE_CHARS = 160;
+const RELATION_NOTES = 3;
 
 /** Constant per scenario, so the CLIs can cache it. Nothing state-dependent goes in here. */
 export function systemPrompt(sc: Scenario): string {
@@ -18,10 +22,16 @@ export function systemPrompt(sc: Scenario): string {
     "",
     "STATS (all 0..100 except treasury): approval = public and party support for the player; stability = order, institutional cohesion, absence of crisis; economy = growth, jobs, living standards, investor confidence; security = defence readiness, internal safety, intelligence grip; diplomacy = standing and room for manoeuvre abroad; treasury = net fiscal headroom in billions of the country's headline currency (negative = deficit pressure, may be any number). Region control: government, contested, rebel, foreign. Faction stance: loyal, neutral, opposed, hostile. Relation status: ally, friendly, neutral, tense, hostile, war.",
     "",
+    "WORLD AND DATES. Dates are YYYY-MM-DD. Foreign countries are keyed by ISO 3166-1 alpha-2 code (upper case, e.g. DE, FR, US) wherever a field says iso2. Foreign governments speak as an office (e.g. 'Office of the German Chancellor'), never as a named real person.",
+    "",
     "IDS RULE: whenever you refer to a region, faction, character or thread that already exists, use its id EXACTLY as given in the state. Never invent an id for an existing entity. Foreign relations are keyed by the exact country name given in the state.",
     "",
     sc.brief,
   ].join("\n");
+}
+
+function trimRelation(r: Relation): Relation {
+  return { ...r, notes: r.notes.slice(-RELATION_NOTES) };
 }
 
 function trimCharacter(c: Character, notes: number): Character {
@@ -42,7 +52,10 @@ export function compactState(state: WorldState) {
     regions: state.regions,
     factions: state.factions,
     cast: state.cast.map((c) => trimCharacter(c, TURN_MEMORY_NOTES)),
-    relations: state.relations,
+    countryIso2: state.countryIso2,
+    relations: state.relations.map(trimRelation),
+    election: state.election,
+    lastElection: state.lastElection,
     openThreads: open,
     recentlyResolvedThreads: resolved.map((t) => ({ id: t.id, title: t.title, summary: t.summary })),
     chronicle: state.chronicle,
@@ -56,11 +69,28 @@ export function recentTurns(state: WorldState) {
     .map((e) => ({ turn: e.turn, date: e.date, text: e.text.length > RECENT_TURN_CHARS ? e.text.slice(0, RECENT_TURN_CHARS) + "..." : e.text }));
 }
 
-export function turnPrompt(sc: Scenario, state: WorldState, orders: string): string {
-  const next = advanceDate(state.date);
+export function recentWorldNews(state: WorldState) {
+  return state.worldNews.slice(-NEWS_HEADLINES).map((n) => `${n.date} [${n.iso2 || "--"}] ${n.country}: ${n.headline.slice(0, HEADLINE_CHARS)}`);
+}
+
+export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span: Span = "fortnight"): string {
+  const { newDate, crossed, campaign } = turnWindow(state, span);
+  const e = state.election;
+  const electionLines = crossed
+    ? [
+        `THE ELECTION IS HELD THIS TURN on ${e.nextDate} (${e.type}). Resolve it in electionResult: held true, won true or false (weigh the polls, the stats, the player's record and the orders; be honest, a bad record loses), a one-paragraph summary of the night, and the final results with the player's party flagged isPlayer. If won, return election with the NEW term's nextDate (per the real constitutional calendar) and fresh polls. If lost, the game ends.`,
+      ]
+    : campaign
+      ? [`CAMPAIGN SEASON: the next election (${e.type}) is on ${e.nextDate}, within six months. Campaign events, rallies, debates, defections, scandals and poll swings should shape the turn. Keep election.nextDate exactly ${e.nextDate}; electionResult must be null.`]
+      : [`The next election (${e.type}) is on ${e.nextDate}, not yet in range. Keep election.nextDate exactly ${e.nextDate}; electionResult must be null.`];
+  if (!e.polls.length) electionLines.push("The polls are empty: fill election.polls (3 to 6 parties or candidates, the player's flagged isPlayer) from the real situation and the current stats.");
+  const news = recentWorldNews(state);
   return [
     `# Task: resolve one turn (TurnResult)`,
-    `The game is at ${monthLabel(state.date)} (turn ${state.turn}). Advance one month: the turn you write covers ${monthLabel(next)} (turn ${state.turn + 1}). Difficulty: ${state.difficulty}.`,
+    `The game is at ${dateLabel(state.date)} (${state.date}, turn ${state.turn}). Resolve exactly ${SPAN_LABEL[span]} from ${state.date} to ${newDate}: the turn you write covers that span (turn ${state.turn + 1}). Difficulty: ${state.difficulty}.`,
+    "",
+    `# Elections`,
+    ...electionLines,
     "",
     `# Current world state (JSON)`,
     JSON.stringify(compactState(state)),
@@ -68,8 +98,11 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string): str
     `# What happened in the last turns (most recent last)`,
     JSON.stringify(recentTurns(state)),
     "",
-    `# The player's orders for this month`,
-    orders.trim() ? orders.trim() : "(none: the player gives no orders this month; the government runs on autopilot and events unfold on their own)",
+    `# Recent world news, for continuity (most recent last)`,
+    news.length ? news.join("\n") : "(none yet)",
+    "",
+    `# The player's orders for this span`,
+    orders.trim() ? orders.trim() : "(none: the player gives no orders this span; the government runs on autopilot and events unfold on their own)",
     "",
     `# Guidance`,
     sc.turnGuidance,
@@ -82,7 +115,7 @@ export function chatPrompt(sc: Scenario, state: WorldState, who: Character, hist
   const lines = history.slice(-CHAT_LINES).map((m) => `${m.from === "player" ? state.playerTitle : who.name}: ${m.text}`);
   return [
     `# Task: reply in character (ChatReply)`,
-    `Date: ${monthLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, is talking to you privately. Time does not advance.`,
+    `Date: ${dateLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, is talking to you privately. Time does not advance.`,
     "",
     `# You are (JSON)`,
     JSON.stringify(who),
@@ -111,26 +144,42 @@ export function pickAdvisor(state: WorldState): Character | null {
   return state.cast.find((c) => ADVISOR_ROLE_RE.test(c.role)) ?? null;
 }
 
-export function advisorPrompt(sc: Scenario, state: WorldState, question: string): string {
+export function advisorPrompt(sc: Scenario, state: WorldState, question: string, mode: "question" | "review" = "question", orders = ""): string {
   const who = pickAdvisor(state);
-  const history = state.advisorLog.slice(-ADVISOR_HISTORY).map((e) => ({
-    turn: e.turn,
-    question: e.question,
-    answer: e.answer.length > ADVISOR_ANSWER_CHARS ? e.answer.slice(0, ADVISOR_ANSWER_CHARS) + "..." : e.answer,
-  }));
+  const history = state.advisorLog
+    .filter((e) => e.kind !== "brief")
+    .slice(-ADVISOR_HISTORY)
+    .map((e) => ({
+      turn: e.turn,
+      question: e.question.slice(0, 400),
+      answer: e.answer.length > ADVISOR_ANSWER_CHARS ? e.answer.slice(0, ADVISOR_ANSWER_CHARS) + "..." : e.answer,
+    }));
+  const news = recentWorldNews(state);
+  const ask =
+    mode === "review"
+      ? [
+          `# The player has drafted these orders and asks you to review them BEFORE ending the turn`,
+          orders.trim(),
+          question.trim() ? `\nThe player adds: ${question.trim()}` : "",
+          "",
+          "Critique them: risks, costs, who objects, what is missing. Put an improved, ready-to-paste version in proposedOrders.",
+        ]
+      : [`# The player asks`, question.trim()];
   return [
-    `# Task: brief the player (AdvisorReply)`,
-    `Date: ${monthLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, asks their adviser a question. Time does not advance and nothing in the world changes.`,
+    `# Task: ${mode === "review" ? "review the draft orders" : "brief the player"} (AdvisorReply)`,
+    `Date: ${dateLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, ${mode === "review" ? "shows their adviser the orders they are about to give" : "asks their adviser a question"}. Time does not advance and nothing in the world changes.`,
     who ? `You are (JSON): ${JSON.stringify(trimCharacter(who, TURN_MEMORY_NOTES))}` : `You are the player's Chief of Staff (no named character: stay unnamed).`,
     "",
     `# Current world state (JSON)`,
     JSON.stringify(compactState(state)),
     "",
+    `# Recent world news`,
+    news.length ? news.join("\n") : "(none yet)",
+    "",
     `# Earlier questions to you (most recent last)`,
     history.length ? JSON.stringify(history) : "(none)",
     "",
-    `# The player asks`,
-    question.trim(),
+    ...ask,
     "",
     `# Guidance`,
     sc.advisorGuidance,
@@ -139,13 +188,45 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string)
   ].join("\n");
 }
 
+const DIP_LINES = 10;
+
+export function diplomacyPrompt(sc: Scenario, state: WorldState, rel: Relation, history: ChatMessage[], text: string): string {
+  const lines = history.slice(-DIP_LINES).map((m) => `${m.from === "player" ? state.playerTitle : rel.office}: ${m.text}`);
+  const news = state.worldNews.filter((n) => n.iso2 === rel.iso2).slice(-3).map((n) => `${n.date}: ${n.headline.slice(0, HEADLINE_CHARS)}`);
+  return [
+    `# Task: reply as a foreign government (DiplomacyReply)`,
+    `Date: ${dateLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle} of ${state.country}, sends a message to ${rel.country} (${rel.iso2}). You speak for: ${rel.office}. Time does not advance.`,
+    "",
+    `# The relation (JSON)`,
+    JSON.stringify(trimRelation(rel)),
+    "",
+    `# Recent news about ${rel.country}`,
+    news.length ? news.join("\n") : "(none)",
+    "",
+    `# Where ${state.country} stands`,
+    state.chronicle,
+    `Nation stats: ${JSON.stringify(state.stats)}`,
+    "",
+    `# The channel so far (most recent last)`,
+    lines.length ? lines.join("\n") : "(no earlier exchange)",
+    "",
+    `# The player now writes`,
+    text.trim(),
+    "",
+    `# Guidance`,
+    sc.diplomacyGuidance,
+    "",
+    "Return the DiplomacyReply JSON now.",
+  ].join("\n");
+}
+
 export function genesisPrompt(sc: Scenario, country: string, difficulty: Difficulty, todayIso: string): string {
-  const start = todayIso.slice(0, 7);
+  const today = todayIso.slice(0, 10);
   return [
     `# Task: create the starting world (Genesis)`,
     `Country led by the player: ${country}`,
     `Difficulty: ${difficulty}`,
-    `Start date: ${monthLabel(start)} (${start}); use the real situation of the country as of this date.`,
+    `Today's real date: ${dateLabel(today)} (${today}). Use the real situation of the country as of this date. startDate must be within the 120 days up to today (YYYY-MM-DD).`,
     "",
     `# Guidance`,
     sc.genesisGuidance,
