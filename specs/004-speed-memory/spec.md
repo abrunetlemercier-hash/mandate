@@ -1,0 +1,77 @@
+# Spec 004: Faster, leaner turns; lorebook memory; plausibility rules; real data
+
+Alex (18 Dec 2026): speed turns up, use no more tokens than needed, and adopt the borrowed ideas
+(GM self-check, lorebook memory, real data). Perf playbook: baseline measured first.
+
+## Baseline (real Claude sonnet, Germany save turn 2, fortnight, scratchpad bench.mts)
+
+| Run | Time | Output tokens | Turn JSON chars |
+|---|---|---|---|
+| 1 | 53.2 s | 9,029 | 10,568 |
+| 2 | 56.8 s | 8,482 | 9,683 |
+| 3 | 52.6 s | 8,933 | 10,876 |
+
+Input: system 7.1k chars (cached), turn prompt 24.9k chars (uncached, ~6k tokens), schema 4.8k chars.
+
+**Limiter found:** `--json-schema` makes Claude Code run 3 internal turns: the model emits the JSON as
+a StructuredOutput tool call (~4.5k tokens) and then writes the same JSON again as the final text
+(`result` = 10.9k chars). Output is generated twice. Experiment without `--json-schema` (schema put in
+the cached system prompt, JSON parsed from `result`, validated by zod): 33.8 s / 4,478 out and
+25.5 s / 3,518 out, 1 internal turn, all 18 keys present.
+
+## Targets
+
+- T-speed: median turn ≤ 25 s (from ~53 s) on the same bench; advisor/diplomacy/chat ≤ 10 s.
+- T-tokens: turn output ≤ 2,500 tokens median; turn prompt ≤ 14k chars at turn 2 and bounded at turn 200.
+- No loss of play quality: narrative length unchanged per span, all features still work.
+
+## Changes, in order (one per commit, re-measure after each)
+
+1. **Claude provider: no `--json-schema`.** Strict JSON Schema appended to the system prompt
+   (system prompt + schema are constant per call type, so they cache). Parse `result` (strip code
+   fences, take the outermost {...}), validate with zod. On parse or validation failure: ONE retry
+   that sends the validation errors and asks for corrected JSON; second failure → LLMError
+   (save unchanged). Codex provider unchanged (its `--output-schema` is native).
+2. **Do less output per turn.**
+   - `chronicle` → `chronicleAdd`: 1–3 sentences appended. Every 8th turn (and when the stored
+     chronicle exceeds 3,000 chars) the prompt asks instead for `chronicleRewrite` (≤ 350 words);
+     schema: `chronicleAdd: string`, `chronicleRewrite: string | null`.
+   - `election` (full object) → `pollChanges: { party: string; pct: number }[]` (only parties that
+     moved; nextDate/type/system unchanged unless an electionResult is held).
+   - threadUpdates: only threads that changed; summary ≤ 40 words. suggestions: exactly 3, ≤ 14 words.
+   - worldNews: 1–3 for week/fortnight, 2–4 for month/quarter, text ≤ 30 words.
+   - events, messages, advisorBrief (≤ 60 words): tighter word caps in guidance.
+3. **Lorebook memory (re-implemented idea, no third-party code).**
+   - `WorldState.lore: { id: string; keys: string[]; text: string; turn: number }[]` (cap 200, oldest
+     low-value dropped first). TurnResult adds `loreAdd: { keys: string[]; text: string }[]` (0–3 per
+     turn: durable facts worth remembering later: promises made, secret deals, grudges, scandals,
+     numbers that matter). Keys are lowercase names/terms.
+   - Prompt assembly: the "trigger text" = player orders + last turn narrative + open thread titles.
+     Lore entries whose any key appears in the trigger text (case-insensitive, word boundary) are
+     injected, newest first, up to 2,500 chars. Same mechanism for chat/diplomacy/advisor (trigger =
+     the message + last lines).
+   - Entities get the same treatment: characters, factions, regions and relations mentioned in the
+     trigger text (or touched last turn) are sent in full; the rest as one compact line each
+     (id, name, key number, status). Character memory notes only for full entries.
+4. **Plausibility rules (GM self-check, done in code, no extra LLM call).** Per-turn delta clamps
+   scale with span: week ±5, fortnight ±8, month ±12, quarter ±15 (treasury unclamped); relation
+   score change per turn ≤ ±20; poll change per party ≤ ±4 per turn (±8 on quarter); drop updates
+   to unknown ids (already); drop messages from characters not in the cast; `gameOver` only accepted
+   when stability ≤ 10, or an election was lost, or the narrative's resolution is a removal from office
+   AND approval ≤ 15 (else ignored and logged as system note). Record every adjustment in a
+   `system` log entry "Adjusted by rules: …" so it is visible.
+5. **Real data at new game.** `src/realdata.ts`, called once per genesis, cached in
+   `data/cache/` (30-day TTL), failures ignored (game still starts):
+   - World Bank API (CC BY 4.0, no key): latest value of GDP (current US$), GDP growth, inflation,
+     unemployment, central government debt % GDP, population, military expenditure % GDP.
+   - ParlGov `view_election.csv` (https://www.parlgov.org/data/parlgov-development_csv-utf-8/view_election.csv,
+     CC BY-SA): the country's last 2 parliamentary elections: date, party, vote share, seats.
+   Passed to the genesis prompt as "REAL DATA (use as ground truth)". README credits both sources.
+
+## Verify
+
+- Bench after each change (3 runs each, same save/orders), table appended to this spec.
+- `npm test` + `npm run typecheck`; new tests for: JSON extraction + one-retry, chronicle add/rewrite,
+  pollChanges, lore trigger matching and budget, compact vs full entities, span clamps, gameOver rule,
+  realdata parse with fixtures (no network in tests).
+- Real smoke: new Germany game (with real data), 2 turns, 1 diplomacy, 1 advisor; all validate.
