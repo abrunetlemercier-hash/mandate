@@ -1,0 +1,205 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z, ZodError } from "zod";
+import { GameError, loadScenario, newGame, playTurn, sendMessage } from "./engine.ts";
+import { LLMError } from "./providers/types.ts";
+import type { LLMProvider } from "./providers/types.ts";
+import { makeProvider } from "./providers/index.ts";
+import { DifficultySchema, SettingsSchema, type Settings } from "./schema.ts";
+import { BadIdError, Store } from "./store.ts";
+
+const HOST = "127.0.0.1";
+const BODY_LIMIT = 64 * 1024;
+const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "public");
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const NewGameBody = z.object({ country: z.string().trim().min(1).max(60), difficulty: DifficultySchema }).strict();
+const TurnBody = z.object({ orders: z.string().max(4000) }).strict();
+const ChatBody = z.object({ characterId: z.string().min(1).max(100), text: z.string().trim().min(1).max(2000) }).strict();
+
+function send(res: ServerResponse, status: number, body: unknown) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(data) });
+  res.end(data);
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > BODY_LIMIT) throw new HttpError(413, "request body too large (64 KB max)");
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "body is not valid JSON");
+  }
+}
+
+function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const r = schema.safeParse(raw);
+  if (!r.success) {
+    const i = r.error.issues[0];
+    throw new HttpError(400, `invalid request: ${i?.path.join(".") || "body"}: ${i?.message}`);
+  }
+  return r.data;
+}
+
+export interface ServerOptions {
+  store?: Store;
+  /** Test hook: use this provider instead of the one chosen in settings. */
+  provider?: (s: Settings) => LLMProvider;
+}
+
+export function createApp(opts: ServerOptions = {}): { server: Server; store: Store } {
+  const store = opts.store ?? new Store();
+  const providerFor = opts.provider ?? makeProvider;
+  const busy = new Set<string>();
+
+  async function api(req: IncomingMessage, res: ServerResponse, path: string) {
+    const method = req.method ?? "GET";
+    if (path === "/api/settings") {
+      if (method === "GET") return send(res, 200, await store.getSettings());
+      if (method === "PUT") return send(res, 200, await store.putSettings(parseBody(SettingsSchema, await readJson(req))));
+      throw new HttpError(405, "method not allowed");
+    }
+    if (path === "/api/saves") {
+      if (method === "GET") return send(res, 200, await store.list());
+      if (method === "POST") {
+        const body = parseBody(NewGameBody, await readJson(req));
+        const sc = await loadScenario();
+        const state = await newGame(providerFor(await store.getSettings()), sc, body);
+        await store.put(state);
+        return send(res, 200, state);
+      }
+      throw new HttpError(405, "method not allowed");
+    }
+    const m = /^\/api\/saves\/([^/]+)(?:\/(turn|chat))?$/.exec(path);
+    if (!m) throw new HttpError(404, "not found");
+    const id = m[1]!;
+    const action = m[2];
+    if (!action) {
+      if (method === "GET") {
+        const s = await store.get(id);
+        if (!s) throw new HttpError(404, "save not found");
+        return send(res, 200, s);
+      }
+      if (method === "DELETE") {
+        if (busy.has(id)) throw new HttpError(409, "this save is busy with a request");
+        if (!(await store.delete(id))) throw new HttpError(404, "save not found");
+        return send(res, 200, { ok: true });
+      }
+      throw new HttpError(405, "method not allowed");
+    }
+    if (method !== "POST") throw new HttpError(405, "method not allowed");
+    const body = action === "turn" ? parseBody(TurnBody, await readJson(req)) : parseBody(ChatBody, await readJson(req));
+    if (busy.has(id)) throw new HttpError(409, "this save is busy with another request");
+    busy.add(id);
+    try {
+      const state = await store.get(id);
+      if (!state) throw new HttpError(404, "save not found");
+      const sc = await loadScenario(state.scenarioId);
+      const provider = providerFor(await store.getSettings());
+      // engine returns a new state; the save is only replaced after success (SC4)
+      const next =
+        action === "turn"
+          ? await playTurn(provider, sc, state, (body as z.infer<typeof TurnBody>).orders)
+          : await sendMessage(provider, sc, state, (body as z.infer<typeof ChatBody>).characterId, (body as z.infer<typeof ChatBody>).text);
+      await store.put(next);
+      return send(res, 200, next);
+    } finally {
+      busy.delete(id);
+    }
+  }
+
+  async function serveStatic(res: ServerResponse, path: string) {
+    let rel: string;
+    try {
+      rel = decodeURIComponent(path);
+    } catch {
+      throw new HttpError(400, "bad path");
+    }
+    if (rel.includes("\0")) throw new HttpError(400, "bad path");
+    if (rel === "/" || rel === "") rel = "/index.html";
+    const file = resolve(PUBLIC_DIR, "." + rel);
+    if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + sep)) throw new HttpError(404, "not found");
+    try {
+      const st = await stat(file);
+      if (!st.isFile()) throw new Error("not a file");
+      const data = await readFile(file);
+      res.writeHead(200, {
+        "content-type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+        "cache-control": "no-cache",
+        "content-length": data.length,
+      });
+      res.end(data);
+    } catch {
+      throw new HttpError(404, "not found");
+    }
+  }
+
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const method = req.method ?? "GET";
+      // DNS-rebinding and cross-site protection: only loopback hosts, and mutating calls only from our own origin.
+      const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+      if (host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]") throw new HttpError(403, "forbidden host");
+      if (method !== "GET" && method !== "HEAD") {
+        const origin = req.headers.origin;
+        if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "cross-origin request refused");
+      }
+      if (url.pathname.startsWith("/api/")) return await api(req, res, url.pathname);
+      if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method not allowed");
+      return await serveStatic(res, url.pathname);
+    } catch (e) {
+      const { status, message } = describe(e);
+      if (!res.headersSent) send(res, status, { error: message });
+      else res.end();
+    }
+  });
+  return { server, store };
+}
+
+function describe(e: unknown): { status: number; message: string } {
+  if (e instanceof HttpError) return { status: e.status, message: e.message };
+  if (e instanceof GameError) return { status: e.status, message: e.message };
+  if (e instanceof BadIdError) return { status: 400, message: e.message };
+  if (e instanceof LLMError) return { status: 502, message: `The model did not return a usable result (your save is unchanged): ${e.message}` };
+  if (e instanceof ZodError) return { status: 500, message: `internal validation error: ${e.issues[0]?.message}` };
+  console.error(e);
+  return { status: 500, message: "internal error" };
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const port = Number(process.env.PORT) || 4317;
+  const { server, store } = createApp();
+  await store.init();
+  server.requestTimeout = 0; // LLM calls are slow; the providers enforce their own timeouts
+  server.listen(port, HOST, () => console.log(`Mandate listening on http://${HOST}:${port}`));
+}
