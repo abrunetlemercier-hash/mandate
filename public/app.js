@@ -264,7 +264,7 @@ async function renderHome() {
   const status = h("span", { class: "dim" }); setForm.lastChild.append(status);
 
   app.replaceChildren(h("div", { class: "home" },
-    h("div", { class: "hero" }, h("h1", {}, "Mandate"), h("p", { class: "dim" }, "Lead a nation as it is today. You choose how much time each turn covers.")),
+    h("div", { class: "hero" }, h("h1", {}, "Mandate"), h("p", { class: "dim" }, "Lead a nation from the start of a fresh mandate. You choose how much time each turn covers.")),
     savesCard, newForm, setForm));
 }
 

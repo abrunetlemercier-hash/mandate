@@ -208,6 +208,7 @@ export const GenesisSchema = z
     playerTitle: z.string().min(1),
     countryIso2: z.string(),
     startDate: z.string(),
+    termYears: z.number().int(),
     election: loose.Election,
     stats: loose.Stats,
     regions: z.array(loose.Region),

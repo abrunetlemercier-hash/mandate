@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyAdvisor, applyChat, applyDiplomacy, applyTurnResult, buildWorld } from "./apply.ts";
 import { isIso2, nameByIso } from "./countries.ts";
-import { addDays, isValidDate } from "./dates.ts";
+import { addDays, addYears, isValidDate } from "./dates.ts";
 import { advisorPrompt, chatPrompt, diplomacyPrompt, genesisPrompt, systemPrompt, turnPrompt } from "./prompts.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import {
@@ -62,9 +62,9 @@ export async function newGame(
   });
 }
 
-/** The LLM picks the inauguration day; it must be a real date within the 120 days up to today, else today. */
+/** The LLM picks the inauguration day of a fresh term: a real date from 120 days ago up to 6 years ahead, else today. */
 export function startDate(llm: string, today: string): string {
-  return isValidDate(llm) && llm <= today && llm >= addDays(today, -120) ? llm : today;
+  return isValidDate(llm) && llm <= addYears(today, 6) && llm >= addDays(today, -120) ? llm : today;
 }
 
 /** Returns a NEW state; the input is untouched, so a failed call leaves the caller's save as it was. */

@@ -79,6 +79,7 @@ export function fakeGenesis() {
     playerTitle: "President of Testland",
     countryIso2: "DE",
     startDate: "2026-12-01",
+    termYears: 4,
     election: fakeElection(),
     stats: { approval: 55, stability: 60, economy: 50, security: 65, diplomacy: 45, treasury: 12 },
     regions,

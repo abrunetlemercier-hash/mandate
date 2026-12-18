@@ -39,6 +39,11 @@ export function addMonths(date: string, n: number): string {
   return fmt(new Date(Date.UTC(y, mo, Math.min(day, last))));
 }
 
+/** Calendar years in UTC, the day clamped to the target month's last day (29 Feb + 1 year = 28 Feb). */
+export function addYears(date: string, n: number): string {
+  return addMonths(date, n * 12);
+}
+
 export function advanceDate(date: string, span: Span): string {
   switch (span) {
     case "week":

@@ -3,13 +3,13 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { applyTurnResult } from "../src/apply.ts";
+import { applyTurnResult, buildWorld } from "../src/apply.ts";
 import { addMonths, advanceDate } from "../src/dates.ts";
 import { askAdvisor, GameError, loadScenario, playTurn, sendDiplomacy, startDate } from "../src/engine.ts";
 import { migrate } from "../src/migrate.ts";
-import { FakeProvider, fakeElection, fakeTurn } from "../src/providers/fake.ts";
+import { FakeProvider, fakeElection, fakeGenesis, fakeTurn } from "../src/providers/fake.ts";
 import { LLMError } from "../src/providers/types.ts";
-import { TurnResultSchema } from "../src/schema.ts";
+import { GenesisSchema, TurnResultSchema } from "../src/schema.ts";
 import { createApp } from "../src/server.ts";
 import { Store } from "../src/store.ts";
 import { deepFreeze, makeState, UUID } from "./helpers.ts";
@@ -244,12 +244,42 @@ describe("advisor review, proposedOrders", () => {
 });
 
 describe("genesis start date", () => {
-  it("accepts a date in the last 120 days, else today", () => {
+  it("accepts a date from 120 days ago up to 6 years ahead, else today", () => {
     assert.equal(startDate("2026-11-03", "2026-12-18"), "2026-11-03");
-    assert.equal(startDate("2026-12-19", "2026-12-18"), "2026-12-18");
+    assert.equal(startDate("2027-05-14", "2026-12-18"), "2027-05-14");
+    assert.equal(startDate("2032-12-18", "2026-12-18"), "2032-12-18");
+    assert.equal(startDate("2032-12-19", "2026-12-18"), "2026-12-18");
     assert.equal(startDate("2020-01-01", "2026-12-18"), "2026-12-18");
     assert.equal(startDate("soon", "2026-12-18"), "2026-12-18");
     assert.equal(startDate("2026-02-30", "2026-12-18"), "2026-12-18");
+  });
+});
+
+describe("election date backstop", () => {
+  const meta = { id: UUID, scenarioId: "nation-today", country: "Testland", difficulty: "normal" as const, date: "2027-05-14", now: "2026-12-18T00:00:00.000Z" };
+  const build = (nextDate: string, termYears = 5) =>
+    buildWorld(GenesisSchema.parse({ ...fakeGenesis(), termYears, election: fakeElection({ nextDate }) }), meta);
+
+  it("keeps a date at least 330 days after the start, without a log entry", () => {
+    const w = build("2032-05-14");
+    assert.equal(w.election.nextDate, "2032-05-14");
+    assert.equal(w.log.some((l) => l.title === "Adjusted by rules"), false);
+  });
+
+  it("moves an invalid, past or too-near date to start + termYears and logs it", () => {
+    for (const bad of ["soon", "2027-05-14", "2027-12-01"]) {
+      const w = build(bad);
+      assert.equal(w.election.nextDate, "2032-05-14", bad);
+      const entry = w.log.find((l) => l.title === "Adjusted by rules");
+      assert.ok(entry, bad);
+      assert.equal(entry.kind, "system");
+      assert.match(entry.text, /one full term/);
+    }
+  });
+
+  it("clamps termYears to 1..7 and defaults to 4 when absurd", () => {
+    assert.equal(build("soon", 40).election.nextDate, "2034-05-14");
+    assert.equal(build("soon", 0).election.nextDate, "2028-05-14");
   });
 });
 

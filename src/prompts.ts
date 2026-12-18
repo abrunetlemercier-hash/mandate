@@ -265,7 +265,7 @@ export function genesisPrompt(sc: Scenario, country: string, difficulty: Difficu
     `# Task: create the starting world (Genesis)`,
     `Country led by the player: ${country}`,
     `Difficulty: ${difficulty}`,
-    `Today's real date: ${dateLabel(today)} (${today}). Use the real situation of the country as of this date. startDate must be within the 120 days up to today (YYYY-MM-DD).`,
+    `Today's real date: ${dateLabel(today)} (${today}). Use the real situation of the country as of this date. The player always starts a FRESH term: startDate (YYYY-MM-DD) is either the inauguration day of the term that began within the 120 days up to today, or a future inauguration day (see the guidance).`,
     ...(realData ? ["", realData] : []),
     "",
     "Return the Genesis JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",

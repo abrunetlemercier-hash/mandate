@@ -1,5 +1,5 @@
 import { cleanIso, isoByName, nameByIso } from "./countries.ts";
-import { addMonths, advanceDate, dateLabel, daysBetween, isValidDate } from "./dates.ts";
+import { addMonths, addYears, advanceDate, dateLabel, daysBetween, isValidDate } from "./dates.ts";
 import { addLore } from "./lore.ts";
 import { LLMError } from "./providers/types.ts";
 import {
@@ -59,7 +59,9 @@ export function buildWorld(
   meta: { id: string; scenarioId: string; country: string; difficulty: Difficulty; date: string; now: string },
 ): WorldState {
   const s = g.stats;
-  const nextDate = isValidDate(g.election.nextDate) && g.election.nextDate > meta.date ? g.election.nextDate : addMonths(meta.date, 48);
+  const term = Number.isFinite(g.termYears) ? Math.min(7, Math.max(1, Math.round(g.termYears))) : 4;
+  const valid = isValidDate(g.election.nextDate) && daysBetween(meta.date, g.election.nextDate) >= 330;
+  const nextDate = valid ? g.election.nextDate : addYears(meta.date, term);
   const relations: Relation[] = [];
   for (const r of g.relations) {
     const iso2 = cleanIso(r.iso2) || isoByName(r.country);
@@ -101,6 +103,9 @@ export function buildWorld(
     chronicle: g.chronicle,
     log: [
       { turn: 0, date: meta.date, kind: "turn", title: `${g.playerTitle}: the mandate begins`, text: g.openingNarrative },
+      ...(valid
+        ? []
+        : [{ turn: 0, date: meta.date, kind: "system" as const, title: "Adjusted by rules", text: `election date moved to ${nextDate}, one full term (${term} years) after the start` }]),
     ],
     chats: {},
     suggestions: g.suggestions.slice(0, 5),
