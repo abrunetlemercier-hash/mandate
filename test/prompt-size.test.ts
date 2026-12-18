@@ -60,6 +60,6 @@ describe("SC7: prompt size stays bounded", () => {
     const a = chatPrompt(sc, s, who, hist(12), "hi").length;
     const b = chatPrompt(sc, s, who, hist(500), "hi").length;
     assert.ok(b <= a * 1.5);
-    assert.equal(systemPrompt(sc), systemPrompt(sc));
+    assert.equal(systemPrompt(sc, "turn"), systemPrompt(sc, "turn"));
   });
 });

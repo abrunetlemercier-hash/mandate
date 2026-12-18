@@ -134,7 +134,7 @@ describe("applyTurnResult", () => {
     assert.deepEqual(out.gameOver, { over: true, reason: "Coup" });
     assert.equal(applyTurnResult(s, turn({ chronicleAdd: "  " })).chronicle, s.chronicle);
     const long = applyTurnResult(makeState({ chronicle: "Old sentence here. ".repeat(600) }), turn({ chronicleAdd: "Tail." }));
-    assert.ok(long.chronicle.length <= 8000 && long.chronicle.endsWith("Tail."), "hard cap keeps the newest text");
+    assert.ok(long.chronicle.length <= 4500 && long.chronicle.endsWith("Tail."), "hard cap keeps the newest text");
   });
 
   it("never mutates its input (deep-frozen state does not throw) and returns a new object", () => {

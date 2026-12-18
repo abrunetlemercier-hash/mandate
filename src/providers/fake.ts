@@ -122,6 +122,7 @@ export function fakeTurn(over: Record<string, unknown> = {}) {
       { iso2: "FR", country: "France", headline: "Paris reshuffles its cabinet", text: "A government reshuffle follows a budget row.", severity: "minor" },
       { iso2: "US", country: "United States", headline: "Markets wobble on tariff talk", text: "Equities fall two percent in a day.", severity: "major" },
     ],
+    loreAdd: [],
     pollChanges: [{ party: "Government Party", pct: 36.5, leader: null, isPlayer: null }],
     electionResult: null,
     advisorBrief: "Approval is steady and the economy is edging up. Watch the budget talks: the unions are restless and the treasury is thin.",

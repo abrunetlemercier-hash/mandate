@@ -45,7 +45,7 @@ export async function newGame(
   const country = input.country.trim();
   const iso = now.toISOString();
   const g = await provider.generate({
-    system: systemPrompt(sc),
+    system: systemPrompt(sc, "genesis"),
     prompt: genesisPrompt(sc, country, input.difficulty, iso),
     schema: GenesisSchema,
     schemaName: "Genesis",
@@ -76,7 +76,7 @@ export async function playTurn(
 ): Promise<WorldState> {
   if (state.gameOver.over) throw new GameError("this game is over", 409);
   const result = await provider.generate({
-    system: systemPrompt(sc),
+    system: systemPrompt(sc, "turn"),
     prompt: turnPrompt(sc, state, orders, span),
     schema: TurnResultSchema,
     schemaName: "TurnResult",
@@ -96,7 +96,7 @@ export async function sendMessage(
   const who = state.cast.find((c) => c.id === characterId);
   if (!who) throw new GameError(`unknown character: ${characterId}`, 404);
   const reply = await provider.generate({
-    system: systemPrompt(sc),
+    system: systemPrompt(sc, "chat"),
     prompt: chatPrompt(sc, state, who, state.chats[characterId] ?? [], text),
     schema: ChatReplySchema,
     schemaName: "ChatReply",
@@ -121,7 +121,7 @@ export async function askAdvisor(
   const o = orders.trim();
   if (mode === "review" ? !o : !q) throw new GameError(mode === "review" ? "no orders to review" : "empty question");
   const reply = await provider.generate({
-    system: systemPrompt(sc),
+    system: systemPrompt(sc, "advisor"),
     prompt: advisorPrompt(sc, state, q, mode, o),
     schema: AdvisorReplySchema,
     schemaName: "AdvisorReply",
@@ -140,7 +140,7 @@ export async function sendDiplomacy(provider: LLMProvider, sc: Scenario, state: 
   const existing = state.relations.find((r) => r.iso2 === iso2);
   const rel = existing ?? { country: name, iso2, score: 0, status: "neutral" as const, office: `Government of ${name}`, notes: [] };
   const reply = await provider.generate({
-    system: systemPrompt(sc),
+    system: systemPrompt(sc, "diplomacy"),
     prompt: diplomacyPrompt(sc, state, rel, state.chats[`dip:${iso2}`] ?? [], t),
     schema: DiplomacyReplySchema,
     schemaName: "DiplomacyReply",

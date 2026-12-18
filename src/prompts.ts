@@ -1,10 +1,11 @@
 import { turnWindow } from "./apply.ts";
+import { loreBlock, splitCharacters, splitFactions, splitRegions, splitRelations } from "./lore.ts";
 import { dateLabel, SPAN_LABEL } from "./dates.ts";
 import type { Character, ChatMessage, Difficulty, Relation, Scenario, Span, WorldState } from "./schema.ts";
 
 const TURN_MEMORY_NOTES = 5;
-const RECENT_TURNS = 3;
-const RECENT_TURN_CHARS = 1400;
+const RECENT_TURNS = 2;
+const RECENT_TURN_CHARS = 1200;
 const RECENT_RESOLVED_THREADS = 3;
 const CHAT_LINES = 10;
 const ADVISOR_HISTORY = 5;
@@ -13,8 +14,14 @@ const NEWS_HEADLINES = 8;
 const HEADLINE_CHARS = 160;
 const RELATION_NOTES = 3;
 
-/** Constant per scenario, so the CLIs can cache it. Nothing state-dependent goes in here. */
-export function systemPrompt(sc: Scenario): string {
+export type PromptKind = "turn" | "chat" | "advisor" | "diplomacy" | "genesis";
+
+/**
+ * Constant per scenario and call type, so the CLIs can cache it. Nothing state-dependent goes in here.
+ * The call type's guidance lives here (not in the user prompt) so it is cached instead of re-sent every call.
+ */
+export function systemPrompt(sc: Scenario, kind?: PromptKind): string {
+  const guidance = kind ? ["", `# Guidance for this task`, sc[`${kind}Guidance` as const]] : [];
   return [
     "You are the game master of Mandate, a realistic present-day grand-strategy simulation. The human player leads a real nation; you play the whole rest of the world: the state, the economy, the rivals, the foreign powers, the press, the weather and every character the player deals with.",
     "",
@@ -27,6 +34,7 @@ export function systemPrompt(sc: Scenario): string {
     "IDS RULE: whenever you refer to a region, faction, character or thread that already exists, use its id EXACTLY as given in the state. Never invent an id for an existing entity. Foreign relations are keyed by the exact country name given in the state.",
     "",
     sc.brief,
+    ...guidance,
   ].join("\n");
 }
 
@@ -38,10 +46,24 @@ function trimCharacter(c: Character, notes: number): Character {
   return { ...c, memory: c.memory.slice(-notes) };
 }
 
-/** State view sent to the LLM each turn: bounded regardless of game length. No log, no chats. */
-export function compactState(state: WorldState) {
+/** The text that decides which lore entries and which entities are sent in full: what the player and the last turn talk about. */
+export function triggerText(state: WorldState, ...extra: string[]): string {
+  const last = state.log.filter((e) => e.kind === "turn").at(-1)?.text ?? "";
+  const titles = state.threads.filter((t) => t.status === "open").map((t) => t.title);
+  return [...extra, last, ...titles].join("\n");
+}
+
+/**
+ * State view sent to the LLM: bounded regardless of game length. No log, no chats.
+ * Entities named in the trigger text go in full; every other entity is one compact line (id | name | key facts).
+ */
+export function compactState(state: WorldState, trigger = "") {
   const open = state.threads.filter((t) => t.status === "open");
   const resolved = state.threads.filter((t) => t.status === "resolved").slice(-RECENT_RESOLVED_THREADS);
+  const cast = splitCharacters(state.cast, trigger);
+  const factions = splitFactions(state.factions, trigger);
+  const regions = splitRegions(state.regions, trigger);
+  const relations = splitRelations(state.relations, trigger);
   return {
     country: state.country,
     playerTitle: state.playerTitle,
@@ -49,11 +71,11 @@ export function compactState(state: WorldState) {
     turn: state.turn,
     date: state.date,
     stats: state.stats,
-    regions: state.regions,
-    factions: state.factions,
-    cast: state.cast.map((c) => trimCharacter(c, TURN_MEMORY_NOTES)),
+    regions: { full: regions.full, others: regions.others },
+    factions: { full: factions.full, others: factions.others },
+    cast: { full: cast.full.map((c) => trimCharacter(c, TURN_MEMORY_NOTES)), others: cast.others },
     countryIso2: state.countryIso2,
-    relations: state.relations.map(trimRelation),
+    relations: { full: relations.full.map(trimRelation), others: relations.others },
     election: state.election,
     lastElection: state.lastElection,
     openThreads: open,
@@ -94,6 +116,7 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
       : [`The next election (${e.type}) is on ${e.nextDate}, not yet in range. electionResult must be null.`];
   if (!e.polls.length) electionLines.push("The polls are empty: fill them through pollChanges (3 to 6 parties or candidates from the real situation and the current stats, each with leader and isPlayer set, the player's flagged isPlayer true).");
   const news = recentWorldNews(state);
+  const trigger = triggerText(state, orders);
   return [
     `# Task: resolve one turn (TurnResult)`,
     `The game is at ${dateLabel(state.date)} (${state.date}, turn ${state.turn}). Resolve exactly ${SPAN_LABEL[span]} from ${state.date} to ${newDate}: the turn you write covers that span (turn ${state.turn + 1}). Difficulty: ${state.difficulty}.`,
@@ -101,8 +124,11 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
     `# Elections`,
     ...electionLines,
     "",
-    `# Current world state (JSON)`,
-    JSON.stringify(compactState(state)),
+    `# Current world state (JSON). Entities in "full" are in play this turn; "others" are one line each (id | name | key facts): update them by id/country as usual`,
+    JSON.stringify(compactState(state, trigger)),
+    "",
+    `# Remembered facts relevant to this turn (lorebook)`,
+    loreBlock(state, trigger),
     "",
     `# What happened in the last turns (most recent last)`,
     JSON.stringify(recentTurns(state)),
@@ -118,9 +144,6 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
     chronicleRewriteDue(state)
       ? `CHRONICLE REWRITE DUE: set chronicleRewrite to the complete standalone summary of the whole game so far (at most 350 words, using the chronicle above plus this turn) and chronicleAdd to "".`
       : `chronicleAdd: 1 to 3 sentences about this turn. chronicleRewrite: null.`,
-    "",
-    `# Guidance`,
-    sc.turnGuidance,
     "",
     "Return the TurnResult JSON now.",
   ].join("\n");
@@ -139,14 +162,14 @@ export function chatPrompt(sc: Scenario, state: WorldState, who: Character, hist
     state.chronicle,
     `Nation stats: ${JSON.stringify(state.stats)}`,
     "",
+    `# Remembered facts (lorebook)`,
+    loreBlock(state, [text, ...lines.slice(-3)].join("\n")),
+    "",
     `# Your conversation so far (most recent last)`,
     lines.length ? lines.join("\n") : "(no earlier conversation)",
     "",
     `# The player now says`,
     text.trim(),
-    "",
-    `# Guidance`,
-    sc.chatGuidance,
     "",
     "Return the ChatReply JSON now.",
   ].join("\n");
@@ -170,6 +193,7 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
       answer: e.answer.length > ADVISOR_ANSWER_CHARS ? e.answer.slice(0, ADVISOR_ANSWER_CHARS) + "..." : e.answer,
     }));
   const news = recentWorldNews(state);
+  const trigger = triggerText(state, question, orders);
   const ask =
     mode === "review"
       ? [
@@ -185,8 +209,11 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
     `Date: ${dateLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, ${mode === "review" ? "shows their adviser the orders they are about to give" : "asks their adviser a question"}. Time does not advance and nothing in the world changes.`,
     who ? `You are (JSON): ${JSON.stringify(trimCharacter(who, TURN_MEMORY_NOTES))}` : `You are the player's Chief of Staff (no named character: stay unnamed).`,
     "",
-    `# Current world state (JSON)`,
-    JSON.stringify(compactState(state)),
+    `# Current world state (JSON). Entities in "full" are in play; "others" are one line each (id | name | key facts)`,
+    JSON.stringify(compactState(state, trigger)),
+    "",
+    `# Remembered facts relevant to this question (lorebook)`,
+    loreBlock(state, trigger),
     "",
     `# Recent world news`,
     news.length ? news.join("\n") : "(none yet)",
@@ -195,9 +222,6 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
     history.length ? JSON.stringify(history) : "(none)",
     "",
     ...ask,
-    "",
-    `# Guidance`,
-    sc.advisorGuidance,
     "",
     "Return the AdvisorReply JSON now.",
   ].join("\n");
@@ -222,14 +246,14 @@ export function diplomacyPrompt(sc: Scenario, state: WorldState, rel: Relation, 
     state.chronicle,
     `Nation stats: ${JSON.stringify(state.stats)}`,
     "",
+    `# Remembered facts (lorebook)`,
+    loreBlock(state, [text, rel.country, ...lines.slice(-3)].join("\n")),
+    "",
     `# The channel so far (most recent last)`,
     lines.length ? lines.join("\n") : "(no earlier exchange)",
     "",
     `# The player now writes`,
     text.trim(),
-    "",
-    `# Guidance`,
-    sc.diplomacyGuidance,
     "",
     "Return the DiplomacyReply JSON now.",
   ].join("\n");
@@ -242,9 +266,6 @@ export function genesisPrompt(sc: Scenario, country: string, difficulty: Difficu
     `Country led by the player: ${country}`,
     `Difficulty: ${difficulty}`,
     `Today's real date: ${dateLabel(today)} (${today}). Use the real situation of the country as of this date. startDate must be within the 120 days up to today (YYYY-MM-DD).`,
-    "",
-    `# Guidance`,
-    sc.genesisGuidance,
     "",
     "Return the Genesis JSON now.",
   ].join("\n");

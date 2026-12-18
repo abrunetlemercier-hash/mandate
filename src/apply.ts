@@ -1,5 +1,6 @@
 import { cleanIso, isoByName, nameByIso } from "./countries.ts";
 import { addMonths, advanceDate, dateLabel, daysBetween, isValidDate } from "./dates.ts";
+import { addLore } from "./lore.ts";
 import { LLMError } from "./providers/types.ts";
 import {
   clamp,
@@ -107,6 +108,7 @@ export function buildWorld(
     election: cleanElection(g.election, nextDate),
     lastElection: null,
     worldNews: [],
+    lore: [],
     gameOver: { over: false, reason: "" },
   };
 }
@@ -140,7 +142,7 @@ export function turnWindow(state: WorldState, span: Span) {
   return { newDate, crossed, campaign: !crossed && daysBetween(newDate, state.election.nextDate) <= 183 };
 }
 
-export const CHRONICLE_MAX_CHARS = 8000;
+export const CHRONICLE_MAX_CHARS = 4500;
 
 /** chronicleRewrite replaces the story so far; otherwise chronicleAdd is appended. Hard-capped so a model that never rewrites cannot grow the prompt. */
 export function nextChronicle(current: string, r: Pick<TurnResult, "chronicleAdd" | "chronicleRewrite">): string {
@@ -343,6 +345,7 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
     election,
     lastElection,
     worldNews,
+    lore: addLore(state.lore, r.loreAdd, turn),
     gameOver,
   };
 }

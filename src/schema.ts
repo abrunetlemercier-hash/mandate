@@ -161,6 +161,10 @@ export const AdvisorEntrySchema = z
   })
   .strict();
 
+export const LoreEntrySchema = z
+  .object({ id: z.string(), keys: z.array(z.string()), text: z.string(), turn: z.number().int() })
+  .strict();
+
 export const GameOverSchema = z.object({ over: z.boolean(), reason: z.string() }).strict();
 
 export const WorldStateSchema = z
@@ -190,6 +194,7 @@ export const WorldStateSchema = z
     election: ranged.Election,
     lastElection: LastElectionSchema.nullable(),
     worldNews: z.array(WorldNewsSchema),
+    lore: z.array(LoreEntrySchema),
     gameOver: GameOverSchema,
   })
   .strict();
@@ -278,6 +283,7 @@ export const TurnResultSchema = z
     ),
     threadUpdates: z.array(ThreadSchema),
     messages: z.array(z.object({ characterId: z.string(), text: z.string() }).strict()),
+    loreAdd: z.array(z.object({ keys: z.array(z.string()), text: z.string() }).strict()),
     chronicleAdd: z.string(),
     chronicleRewrite: z.string().nullable(),
     suggestions: z.array(z.string()),
@@ -345,6 +351,7 @@ export type Faction = z.infer<typeof FactionSchema>;
 export type Character = z.infer<typeof CharacterSchema>;
 export type Relation = z.infer<typeof RelationSchema>;
 export type Thread = z.infer<typeof ThreadSchema>;
+export type LoreEntry = z.infer<typeof LoreEntrySchema>;
 export type LogEntry = z.infer<typeof LogEntrySchema>;
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 export type WorldState = z.infer<typeof WorldStateSchema>;

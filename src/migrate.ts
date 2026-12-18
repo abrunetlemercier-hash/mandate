@@ -15,6 +15,8 @@ export function migrate(raw: unknown): unknown {
   // saves made before the advisor existed
   if (data.version === 1 && !("advisorLog" in data)) data.advisorLog = [];
   if (data.version === 1) data = v1ToV2(data);
+  // spec 004: the lorebook (additive, same schema version)
+  if (data.version === 2 && !("lore" in data)) data.lore = [];
   return data;
 }
 

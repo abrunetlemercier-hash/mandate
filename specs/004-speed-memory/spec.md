@@ -85,3 +85,4 @@ Bench: real `ClaudeCliProvider` + real prompts through a transparent `claude` wr
 | 0 baseline | 53.2 | 8,933 | 24,853 | 7,141 | 7.6 | 4.3 | 3 internal turns (schema tool call + repeat) |
 | 1 no --json-schema | 34.6 | 4,715 | 24,853 | 12,137 | 8.2 | 4.3 | runs 34.6 / 24.2 / 53.2; run 3 hit the one-retry path (2 calls) |
 | 2 lean output | 20.8 | 2,670 | 25,228 | 12,531 | 7.6 | 4.3 | runs 20.8 / 20.2 / 27.6 s; out tokens 2,655 / 2,670 / 3,507 |
+| 3 lorebook + compact entities + guidance in cached system | 22.0 | 2,855 | 13,756 | 18,196 | 8.0 | 4.3 | runs 35.2 (retry, 2 calls) / 17.7 / 22.0 s; a further 6-run set: median 18.5 s, 2,338 tok, no retries. Advisor prompt 12,837 (was 18,675), diplomacy 2,594; one advisor run hit the retry. Germany save has no lore yet, so no lore text in these prompts |
