@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyChat, applyTurnResult, buildWorld } from "./apply.ts";
-import { chatPrompt, genesisPrompt, systemPrompt, turnPrompt } from "./prompts.ts";
+import { applyAdvisor, applyChat, applyTurnResult, buildWorld } from "./apply.ts";
+import { advisorPrompt, chatPrompt, genesisPrompt, systemPrompt, turnPrompt } from "./prompts.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import {
+  AdvisorReplySchema,
   ChatReplySchema,
   GenesisSchema,
   ScenarioSchema,
@@ -87,4 +88,18 @@ export async function sendMessage(
     timeoutMs: 120_000,
   });
   return applyChat(state, characterId, text.trim(), reply);
+}
+
+/** Frank briefing from the player's adviser. No turn passes; returns a NEW state with the answer appended. */
+export async function askAdvisor(provider: LLMProvider, sc: Scenario, state: WorldState, question: string): Promise<WorldState> {
+  const q = question.trim();
+  if (!q) throw new GameError("empty question");
+  const reply = await provider.generate({
+    system: systemPrompt(sc),
+    prompt: advisorPrompt(sc, state, q),
+    schema: AdvisorReplySchema,
+    schemaName: "AdvisorReply",
+    timeoutMs: 120_000,
+  });
+  return applyAdvisor(state, q, reply);
 }

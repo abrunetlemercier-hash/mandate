@@ -124,3 +124,10 @@ textarea.orders { min-height: 110px; resize: vertical; font-family: var(--sans);
 .modal h1 { color: var(--red); margin-bottom: 10px; }
 .modal p { font-family: var(--display); font-size: 16px; }
 .saves { overflow-x: auto; min-width: 0; } .home > * { min-width: 0; }
+
+svg.map .leader { stroke: #8a97a6; stroke-width: .25; opacity: .8; }
+/* advisor */
+textarea.advisor-q { min-height: 52px; resize: vertical; font-family: var(--sans); }
+.advisor-log { margin-top: 10px; max-height: 420px; overflow-y: auto; }
+.adv-entry { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.adv-q { font-weight: 600; margin-bottom: 4px; }

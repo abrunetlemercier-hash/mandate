@@ -67,7 +67,10 @@ export class Store {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw e;
     }
-    return WorldStateSchema.parse(JSON.parse(raw));
+    const data = JSON.parse(raw);
+    // saves made before the advisor existed: backfill rather than loosen the schema
+    if (data && typeof data === "object" && !Array.isArray(data) && !("advisorLog" in data)) data.advisorLog = [];
+    return WorldStateSchema.parse(data);
   }
 
   async delete(id: string): Promise<boolean> {

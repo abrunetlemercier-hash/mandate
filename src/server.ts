@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
-import { GameError, loadScenario, newGame, playTurn, sendMessage } from "./engine.ts";
+import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendMessage } from "./engine.ts";
 import { LLMError } from "./providers/types.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import { makeProvider } from "./providers/index.ts";
@@ -35,6 +35,7 @@ class HttpError extends Error {
 
 const NewGameBody = z.object({ country: z.string().trim().min(1).max(60), difficulty: DifficultySchema }).strict();
 const TurnBody = z.object({ orders: z.string().max(4000) }).strict();
+const AdvisorBody = z.object({ question: z.string().trim().min(1).max(2000) }).strict();
 const ChatBody = z.object({ characterId: z.string().min(1).max(100), text: z.string().trim().min(1).max(2000) }).strict();
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -98,7 +99,7 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       }
       throw new HttpError(405, "method not allowed");
     }
-    const m = /^\/api\/saves\/([^/]+)(?:\/(turn|chat))?$/.exec(path);
+    const m = /^\/api\/saves\/([^/]+)(?:\/(turn|chat|advisor))?$/.exec(path);
     if (!m) throw new HttpError(404, "not found");
     const id = m[1]!;
     const action = m[2];
@@ -116,7 +117,8 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       throw new HttpError(405, "method not allowed");
     }
     if (method !== "POST") throw new HttpError(405, "method not allowed");
-    const body = action === "turn" ? parseBody(TurnBody, await readJson(req)) : parseBody(ChatBody, await readJson(req));
+    const raw = await readJson(req);
+    const body = action === "turn" ? parseBody(TurnBody, raw) : action === "advisor" ? parseBody(AdvisorBody, raw) : parseBody(ChatBody, raw);
     if (busy.has(id)) throw new HttpError(409, "this save is busy with another request");
     busy.add(id);
     try {
@@ -128,7 +130,9 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       const next =
         action === "turn"
           ? await playTurn(provider, sc, state, (body as z.infer<typeof TurnBody>).orders)
-          : await sendMessage(provider, sc, state, (body as z.infer<typeof ChatBody>).characterId, (body as z.infer<typeof ChatBody>).text);
+          : action === "advisor"
+            ? await askAdvisor(provider, sc, state, (body as z.infer<typeof AdvisorBody>).question)
+            : await sendMessage(provider, sc, state, (body as z.infer<typeof ChatBody>).characterId, (body as z.infer<typeof ChatBody>).text);
       await store.put(next);
       return send(res, 200, next);
     } finally {

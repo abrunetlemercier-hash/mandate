@@ -6,6 +6,8 @@ const RECENT_TURNS = 3;
 const RECENT_TURN_CHARS = 1400;
 const RECENT_RESOLVED_THREADS = 3;
 const CHAT_LINES = 10;
+const ADVISOR_HISTORY = 5;
+const ADVISOR_ANSWER_CHARS = 1500;
 
 /** Constant per scenario, so the CLIs can cache it. Nothing state-dependent goes in here. */
 export function systemPrompt(sc: Scenario): string {
@@ -99,6 +101,41 @@ export function chatPrompt(sc: Scenario, state: WorldState, who: Character, hist
     sc.chatGuidance,
     "",
     "Return the ChatReply JSON now.",
+  ].join("\n");
+}
+
+const ADVISOR_ROLE_RE = /chief of staff|cabinet|adviser|advisor/i;
+
+/** The cast member who plays the advisor, or null (the prompt then uses a generic Chief of Staff). */
+export function pickAdvisor(state: WorldState): Character | null {
+  return state.cast.find((c) => ADVISOR_ROLE_RE.test(c.role)) ?? null;
+}
+
+export function advisorPrompt(sc: Scenario, state: WorldState, question: string): string {
+  const who = pickAdvisor(state);
+  const history = state.advisorLog.slice(-ADVISOR_HISTORY).map((e) => ({
+    turn: e.turn,
+    question: e.question,
+    answer: e.answer.length > ADVISOR_ANSWER_CHARS ? e.answer.slice(0, ADVISOR_ANSWER_CHARS) + "..." : e.answer,
+  }));
+  return [
+    `# Task: brief the player (AdvisorReply)`,
+    `Date: ${monthLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, asks their adviser a question. Time does not advance and nothing in the world changes.`,
+    who ? `You are (JSON): ${JSON.stringify(trimCharacter(who, TURN_MEMORY_NOTES))}` : `You are the player's Chief of Staff (no named character: stay unnamed).`,
+    "",
+    `# Current world state (JSON)`,
+    JSON.stringify(compactState(state)),
+    "",
+    `# Earlier questions to you (most recent last)`,
+    history.length ? JSON.stringify(history) : "(none)",
+    "",
+    `# The player asks`,
+    question.trim(),
+    "",
+    `# Guidance`,
+    sc.advisorGuidance,
+    "",
+    "Return the AdvisorReply JSON now.",
   ].join("\n");
 }
 

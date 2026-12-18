@@ -15,6 +15,7 @@ const S = {
   busy: false,
   timer: null,
   draft: "",            // orders draft, survives re-renders
+  advDraft: "",         // advisor question draft
 };
 
 // ---------- helpers ----------
@@ -92,7 +93,7 @@ async function route() {
   closeDrawer();
   if (m) {
     if (!S.state || S.state.id !== m[1]) {
-      S.state = null; S.delta = null; S.selRegion = null; S.seen = {}; S.draft = "";
+      S.state = null; S.delta = null; S.selRegion = null; S.seen = {}; S.draft = ""; S.advDraft = "";
       const st = await withBusy("Loading", () => api("GET", `/api/saves/${m[1]}`));
       if (!st) { location.hash = "#/"; return; }
       S.state = st;
@@ -202,7 +203,7 @@ function renderPlay() {
   const left = h("div", { class: "col" }, stats, factions, relations);
 
   // centre
-  const centre = h("div", { class: "col" }, mapSection(st), narrativeSection(st), ordersSection(st));
+  const centre = h("div", { class: "col" }, mapSection(st), narrativeSection(st), advisorSection(st), ordersSection(st));
 
   // right
   const threads = [...st.threads].sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1));
@@ -240,6 +241,46 @@ function hasNewMessage(st, id) {
   return last.from === "character" && last.turn === st.turn;
 }
 
+// Label de-overlap. Each label starts under its dot; if that spot collides with a placed label or any dot,
+// candidate positions are tried in widening rings around the dot (below first), inside the 100x100 viewBox,
+// and the first free one wins (least-overlap fallback). A thin leader line ties a far label to its dot.
+// (A pure push-apart relaxation oscillated on dense corners, so this is a greedy ring search instead.)
+const LABEL_CHAR_W = 1.62, LABEL_H = 3.4, DOT_R = 3.8, LABEL_PAD = 0.5;
+function layoutLabels(regions) {
+  const dots = regions.map((r) => ({ cx: clamp(r.x, 0, 100), cy: clamp(r.y, 0, 100) }));
+  const placed = [];
+  const out = [];
+  const overlap = (a, b, pad) => {
+    const ox = (a.w + b.w) / 2 + pad - Math.abs(a.x - b.x), oy = (LABEL_H + b.h) / 2 + pad - Math.abs(a.y - b.y);
+    return ox > 0 && oy > 0 ? Math.min(ox, oy) : 0;
+  };
+  const cost = (c) => {
+    let k = 0;
+    for (const p of placed) k += overlap(c, p, LABEL_PAD) * 10;
+    for (const d of dots) k += overlap(c, { x: d.cx, y: d.cy, w: 2 * DOT_R, h: 2 * DOT_R }, 0);
+    return k;
+  };
+  regions.forEach((r, i) => {
+    const { cx, cy } = dots[i];
+    const w = Math.min(60, String(r.name).length * LABEL_CHAR_W + 1);
+    const fit = (x, y) => ({ x: Math.max(w / 2 + 0.5, Math.min(100 - w / 2 - 0.5, x)), y: Math.max(LABEL_H / 2 + 0.5, Math.min(100 - LABEL_H / 2 - 0.5, y)), w, h: LABEL_H });
+    let best = null, bestCost = Infinity;
+    const home = fit(cx, cy + 7.2 > 97 ? cy - 7.2 : cy + 7.2);
+    const tryAt = (c) => { const k = cost(c); if (k < bestCost) { best = c; bestCost = k; } return k === 0; };
+    let done = tryAt(home);
+    for (let rad = 7.5; !done && rad <= 75; rad += 2.5) {
+      for (let step = 0; !done && step < 24; step++) {
+        // start straight below, then alternate right/left around the circle
+        const ang = Math.PI / 2 + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * (Math.PI / 12);
+        done = tryAt(fit(cx + Math.cos(ang) * rad * 1.6, cy + Math.sin(ang) * rad));
+      }
+    }
+    placed.push(best);
+    out.push({ cx, cy, w, x: best.x, y: best.y });
+  });
+  return out;
+}
+
 function mapSection(st) {
   const svgNS = "http://www.w3.org/2000/svg";
   const mk = (tag, attrs, text) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); if (text != null) e.textContent = text; return e; };
@@ -249,19 +290,23 @@ function mapSection(st) {
     note.replaceChildren(r ? h("div", {}, h("h3", {}, r.name), h("p", {}, h("span", { class: "tag " + r.control }, r.control), " ",
       h("span", { class: "mono dim" }, "unrest " + Math.round(r.unrest))), h("p", {}, r.note)) : h("p", { class: "dim" }, "Select a region."));
   };
-  for (const r of st.regions) {
+  const labels = layoutLabels(st.regions);
+  st.regions.forEach((r, idx) => {
+    const lb = labels[idx];
     const g = mk("g", { class: "reg" + (S.selRegion === r.id ? " sel" : ""), tabindex: "0" });
     const col = CONTROL_COLOR[r.control] || "#888";
     g.append(mk("title", {}, `${r.name} (${r.control}, unrest ${Math.round(r.unrest)}): ${r.note}`));
     g.append(mk("circle", { cx: clamp(r.x, 0, 100), cy: clamp(r.y, 0, 100), r: 5.2, fill: "none", stroke: "#e0605a", "stroke-width": 1.4, opacity: clamp(r.unrest, 0, 100) / 100 }));
     g.append(mk("circle", { class: "core", cx: clamp(r.x, 0, 100), cy: clamp(r.y, 0, 100), r: 3.4, fill: col, "fill-opacity": 0.85 }));
-    const ty = clamp(r.y, 0, 100) + 7.8;
-    g.append(mk("text", { x: clamp(r.x, 6, 94), y: ty > 98 ? clamp(r.y, 0, 100) - 6.2 : ty, "text-anchor": "middle" }, r.name));
+    // leader line when the label ended up far from its dot
+    const nx = Math.max(lb.x - lb.w / 2, Math.min(lb.cx, lb.x + lb.w / 2)), ny = Math.max(lb.y - LABEL_H / 2, Math.min(lb.cy, lb.y + LABEL_H / 2));
+    if (Math.hypot(nx - lb.cx, ny - lb.cy) > 6.5) g.append(mk("line", { class: "leader", x1: lb.cx, y1: lb.cy, x2: nx, y2: ny }));
+    g.append(mk("text", { x: lb.x, y: lb.y, "text-anchor": "middle", "dominant-baseline": "central" }, r.name));
     const pick = () => { S.selRegion = r.id; svg.querySelectorAll(".reg").forEach((e) => e.classList.remove("sel")); g.classList.add("sel"); showNote(r); };
     g.addEventListener("click", pick);
     g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
     svg.append(g);
-  }
+  });
   showNote(st.regions.find((r) => r.id === S.selRegion));
   const legend = h("div", { class: "legend" }, Object.entries(CONTROL_COLOR).map(([k, c]) => h("span", {}, h("i", { style: `background:${c}` }), k)),
     h("span", {}, "ring = unrest"));
@@ -293,6 +338,37 @@ function ordersSection(st) {
   } }, s)));
   return section("Orders", chips, ta, h("div", { class: "actions" }, h("span", { class: "dim" }, "Ctrl/Cmd+Enter to submit"),
     h("button", { class: "primary", type: "button", disabled: over, onclick: endTurn }, "End turn")));
+}
+
+const ADVISOR_ROLE_RE = /chief of staff|cabinet|adviser|advisor/i;
+function advisorSection(st) {
+  const who = st.cast.find((c) => ADVISOR_ROLE_RE.test(c.role));
+  const log = st.advisorLog || [];
+  const ta = h("textarea", { id: "advisor-q", class: "advisor-q", maxlength: "2000", rows: "2", placeholder: "Ask your advisor: what are the options, the risks, who will object? No turn passes." });
+  ta.addEventListener("input", () => { S.advDraft = ta.value; });
+  ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askAdvisor(); } });
+  ta.value = S.advDraft;
+  const hist = h("div", { class: "advisor-log" });
+  for (const e of log.slice().reverse()) {
+    const ans = h("div", { class: "narr" });
+    ans.innerHTML = renderMarkdown(e.answer); // escaped first, see renderMarkdown
+    hist.append(h("div", { class: "adv-entry" }, h("div", { class: "adv-q" }, h("small", { class: "dim" }, `T${e.turn} ${e.date}`), " ", e.question), ans));
+  }
+  return section("Advisor",
+    h("div", { class: "sub dim" }, who ? `${who.name}, ${who.role}` : "Your Chief of Staff"),
+    ta,
+    h("div", { class: "actions" }, h("span", { class: "dim" }, "Time does not advance"), h("button", { class: "primary", type: "button", onclick: askAdvisor }, "Ask")),
+    hist);
+}
+
+async function askAdvisor() {
+  const st = S.state; if (!st || S.busy) return;
+  const question = ($("advisor-q") ? $("advisor-q").value : S.advDraft).trim();
+  if (!question) return;
+  const next = await withBusy("Your advisor is thinking", () => api("POST", `/api/saves/${st.id}/advisor`, { question }));
+  if (!next) return;
+  S.state = next; S.advDraft = "";
+  renderPlay();
 }
 
 async function endTurn() {

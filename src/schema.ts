@@ -111,6 +111,15 @@ export const ChatMessageSchema = z
   })
   .strict();
 
+export const AdvisorEntrySchema = z
+  .object({
+    question: z.string(),
+    answer: z.string(),
+    turn: z.number().int(),
+    date: z.string(),
+  })
+  .strict();
+
 export const GameOverSchema = z.object({ over: z.boolean(), reason: z.string() }).strict();
 
 export const WorldStateSchema = z
@@ -135,6 +144,7 @@ export const WorldStateSchema = z
     log: z.array(LogEntrySchema),
     chats: z.record(z.string(), z.array(ChatMessageSchema)),
     suggestions: z.array(z.string()),
+    advisorLog: z.array(AdvisorEntrySchema),
     gameOver: GameOverSchema,
   })
   .strict();
@@ -231,6 +241,8 @@ export const ChatReplySchema = z
   })
   .strict();
 
+export const AdvisorReplySchema = z.object({ answer: z.string().min(1) }).strict();
+
 export const SettingsSchema = z
   .object({
     engine: z.enum(["claude", "codex"]),
@@ -249,6 +261,7 @@ export const ScenarioSchema = z
     genesisGuidance: z.string(),
     turnGuidance: z.string(),
     chatGuidance: z.string(),
+    advisorGuidance: z.string(),
   })
   .strict();
 
@@ -263,6 +276,8 @@ export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 export type WorldState = z.infer<typeof WorldStateSchema>;
 export type Genesis = z.infer<typeof GenesisSchema>;
 export type TurnResult = z.infer<typeof TurnResultSchema>;
+export type AdvisorEntry = z.infer<typeof AdvisorEntrySchema>;
+export type AdvisorReply = z.infer<typeof AdvisorReplySchema>;
 export type ChatReply = z.infer<typeof ChatReplySchema>;
 export type Settings = z.infer<typeof SettingsSchema>;
 export type Scenario = z.infer<typeof ScenarioSchema>;

@@ -2,6 +2,7 @@ import {
   clamp,
   clampPct,
   clampScore,
+  type AdvisorReply,
   type Character,
   type ChatReply,
   type Difficulty,
@@ -87,6 +88,7 @@ export function buildWorld(
     ],
     chats: {},
     suggestions: g.suggestions.slice(0, 5),
+    advisorLog: [],
     gameOver: { over: false, reason: "" },
   };
 }
@@ -244,6 +246,14 @@ export function applyChat(
     { from: "character" as const, text: reply.reply, turn: state.turn },
   ].slice(-MAX_CHAT_KEEP);
   return { ...state, updatedAt: now, cast, chats };
+}
+
+export const MAX_ADVISOR_KEEP = 30;
+
+/** Appends an advisor answer. Turn and date untouched. Returns a new state. */
+export function applyAdvisor(state: WorldState, question: string, reply: AdvisorReply, now: string = new Date().toISOString()): WorldState {
+  const advisorLog = [...state.advisorLog.map((e) => ({ ...e })), { question, answer: reply.answer, turn: state.turn, date: state.date }].slice(-MAX_ADVISOR_KEEP);
+  return { ...state, updatedAt: now, advisorLog };
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];

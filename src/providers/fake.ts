@@ -101,5 +101,6 @@ function defaultFor(schemaName: string, call: number): unknown {
   if (schemaName === "Genesis") return fakeGenesis();
   if (schemaName === "TurnResult") return fakeTurn();
   if (schemaName === "ChatReply") return { reply: `Reply number ${call}.`, memoryNote: "The president spoke to me.", loyaltyDelta: 1 };
+  if (schemaName === "AdvisorReply") return { answer: `Advice number ${call}: **hold** the line.` };
   return {};
 }

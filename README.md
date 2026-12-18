@@ -39,6 +39,11 @@ limit the turn fails with an error and your save is unchanged.
 - **End turn**: write orders in plain language (or click a suggestion). One month passes.
 - **Chat**: message anyone in the cast. Time does not advance; they remember the conversation and their
   loyalty can move.
+- **Advisor**: the panel above Orders takes any question ("what are my three most urgent problems?") and
+  returns a frank briefing from your Chief of Staff (or the cast member whose role matches): options,
+  trade-offs, who will object. No turn passes and nothing in the world changes; the last 30 answers are
+  saved with the game. Older saves without advisor history load as before.
+- Region labels on the map are placed so they do not overlap; a thin line links a moved label to its dot.
 - The prompt stays the same size however long you play: the game keeps a rolling chronicle instead of
   sending the whole log.
 
