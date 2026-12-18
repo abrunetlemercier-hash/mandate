@@ -278,13 +278,22 @@ export const TurnResultSchema = z
     ),
     threadUpdates: z.array(ThreadSchema),
     messages: z.array(z.object({ characterId: z.string(), text: z.string() }).strict()),
-    chronicle: z.string(),
+    chronicleAdd: z.string(),
+    chronicleRewrite: z.string().nullable(),
     suggestions: z.array(z.string()),
     worldNews: z
       .array(z.object({ iso2: z.string(), country: z.string(), headline: z.string(), text: z.string(), severity: SeveritySchema }).strict()),
-    election: loose.Election,
+    // Only parties whose number moved. leader/isPlayer are null for a party already in the polls.
+    pollChanges: z.array(z.object({ party: z.string(), pct: z.number(), leader: z.string().nullable(), isPlayer: z.boolean().nullable() }).strict()),
     electionResult: z
-      .object({ held: z.boolean(), won: z.boolean(), summary: z.string(), results: z.array(loose.ResultRow) })
+      .object({
+        held: z.boolean(),
+        won: z.boolean(),
+        summary: z.string(),
+        results: z.array(loose.ResultRow),
+        // the NEW term's election (date, system, fresh polls); only when won, else null
+        nextElection: loose.Election.nullable(),
+      })
       .strict()
       .nullable(),
     advisorBrief: z.string(),

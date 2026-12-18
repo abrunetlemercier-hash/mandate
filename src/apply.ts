@@ -111,6 +111,19 @@ export function buildWorld(
   };
 }
 
+/** Merge the LLM's poll movements into the stored polls (only parties that moved are sent). */
+export function applyPollChanges(e: Election, changes: TurnResult["pollChanges"]): Election {
+  const polls = e.polls.map((p) => ({ ...p }));
+  for (const c of changes) {
+    const name = c.party.trim();
+    if (!name) continue;
+    const hit = polls.find((p) => same(p.party, name));
+    if (hit) hit.pct = clampPct(c.pct);
+    else if (polls.length < MAX_POLLS) polls.push({ party: name, leader: c.leader?.trim() ?? "", pct: clampPct(c.pct), isPlayer: c.isPlayer === true });
+  }
+  return { ...e, polls };
+}
+
 function cleanElection(e: { type: string; system: string; polls: Election["polls"] }, nextDate: string): Election {
   return {
     type: e.type,
@@ -125,6 +138,20 @@ export function turnWindow(state: WorldState, span: Span) {
   const newDate = advanceDate(state.date, span);
   const crossed = state.election.nextDate <= newDate;
   return { newDate, crossed, campaign: !crossed && daysBetween(newDate, state.election.nextDate) <= 183 };
+}
+
+export const CHRONICLE_MAX_CHARS = 8000;
+
+/** chronicleRewrite replaces the story so far; otherwise chronicleAdd is appended. Hard-capped so a model that never rewrites cannot grow the prompt. */
+export function nextChronicle(current: string, r: Pick<TurnResult, "chronicleAdd" | "chronicleRewrite">): string {
+  const rewrite = r.chronicleRewrite?.trim();
+  let out = rewrite ? rewrite : [current.trim(), r.chronicleAdd.trim()].filter(Boolean).join(" ");
+  if (out.length > CHRONICLE_MAX_CHARS) {
+    const cut = out.slice(out.length - CHRONICLE_MAX_CHARS);
+    const dot = cut.indexOf(". ");
+    out = dot >= 0 && dot < 600 ? cut.slice(dot + 2) : cut;
+  }
+  return out || current;
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -271,8 +298,7 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
   }
 
   // elections: the engine decided `crossed` before the LLM call; the LLM cannot move nextDate otherwise
-  let election: Election = cleanElection(r.election, state.election.nextDate);
-  if (election.polls.length < 3 && state.election.polls.length) election = { ...election, polls: state.election.polls };
+  let election: Election = applyPollChanges(state.election, r.pollChanges);
   let lastElection = state.lastElection;
   let gameOver = { over: !!r.gameOver.over, reason: r.gameOver.reason };
   if (crossed) {
@@ -281,12 +307,13 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
     lastElection = { date: state.election.nextDate, won: res.won, summary: res.summary, results: rows };
     log.push({ turn, date, kind: "election", title: res.won ? "Election won" : "Election lost", text: res.summary });
     if (res.won) {
-      let next = r.election.nextDate;
+      const ne = res.nextElection;
+      let next = ne?.nextDate ?? "";
       if (!isValidDate(next) || next <= date) {
         next = addMonths(state.election.nextDate, 48);
         while (next <= date) next = addMonths(next, 48);
       }
-      election = { ...election, nextDate: next };
+      election = ne && ne.polls.length >= 3 ? { ...cleanElection(ne, next) } : { ...election, nextDate: next };
     } else {
       gameOver = { over: true, reason: res.summary };
     }
@@ -308,7 +335,7 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
     cast,
     relations,
     threads,
-    chronicle: r.chronicle.trim() ? r.chronicle : state.chronicle,
+    chronicle: nextChronicle(state.chronicle, r),
     log,
     chats,
     suggestions: r.suggestions.filter((s) => s.trim()).slice(0, 5),

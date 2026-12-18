@@ -125,13 +125,16 @@ describe("applyTurnResult", () => {
     assert.equal(out.chats.ghost, undefined);
   });
 
-  it("sets chronicle, suggestions (max 5), gameOver; keeps the old chronicle if the new one is blank", () => {
+  it("chronicleAdd appends, chronicleRewrite replaces, blank add keeps the old; suggestions (max 5), gameOver", () => {
     const s = makeState();
-    const out = applyTurnResult(s, turn({ chronicle: "New chronicle", suggestions: ["a", "b", "c", "d", "e", "f", "g"], gameOver: { over: true, reason: "Coup" } }));
-    assert.equal(out.chronicle, "New chronicle");
+    const out = applyTurnResult(s, turn({ chronicleAdd: "New sentence.", suggestions: ["a", "b", "c", "d", "e", "f", "g"], gameOver: { over: true, reason: "Coup" } }));
+    assert.equal(out.chronicle, `${s.chronicle} New sentence.`);
+    assert.equal(applyTurnResult(s, turn({ chronicleAdd: "", chronicleRewrite: "Fresh summary." })).chronicle, "Fresh summary.");
     assert.equal(out.suggestions.length, 5);
     assert.deepEqual(out.gameOver, { over: true, reason: "Coup" });
-    assert.equal(applyTurnResult(s, turn({ chronicle: "  " })).chronicle, s.chronicle);
+    assert.equal(applyTurnResult(s, turn({ chronicleAdd: "  " })).chronicle, s.chronicle);
+    const long = applyTurnResult(makeState({ chronicle: "Old sentence here. ".repeat(600) }), turn({ chronicleAdd: "Tail." }));
+    assert.ok(long.chronicle.length <= 8000 && long.chronicle.endsWith("Tail."), "hard cap keeps the newest text");
   });
 
   it("never mutates its input (deep-frozen state does not throw) and returns a new object", () => {

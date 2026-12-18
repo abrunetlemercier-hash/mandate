@@ -73,17 +73,26 @@ export function recentWorldNews(state: WorldState) {
   return state.worldNews.slice(-NEWS_HEADLINES).map((n) => `${n.date} [${n.iso2 || "--"}] ${n.country}: ${n.headline.slice(0, HEADLINE_CHARS)}`);
 }
 
+/** Every CHRONICLE_REWRITE_EVERY turns, or when the stored chronicle is long, the model rewrites it instead of appending. */
+export const CHRONICLE_REWRITE_EVERY = 8;
+export const CHRONICLE_REWRITE_CHARS = 3000;
+export function chronicleRewriteDue(state: WorldState): boolean {
+  return (state.turn + 1) % CHRONICLE_REWRITE_EVERY === 0 || state.chronicle.length > CHRONICLE_REWRITE_CHARS;
+}
+
+const NEWS_COUNT: Record<Span, string> = { week: "1 to 3", fortnight: "1 to 3", month: "2 to 4", quarter: "2 to 4" };
+
 export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span: Span = "fortnight"): string {
   const { newDate, crossed, campaign } = turnWindow(state, span);
   const e = state.election;
   const electionLines = crossed
     ? [
-        `THE ELECTION IS HELD THIS TURN on ${e.nextDate} (${e.type}). Resolve it in electionResult: held true, won true or false (weigh the polls, the stats, the player's record and the orders; be honest, a bad record loses), a one-paragraph summary of the night, and the final results with the player's party flagged isPlayer. If won, return election with the NEW term's nextDate (per the real constitutional calendar) and fresh polls. If lost, the game ends.`,
+        `THE ELECTION IS HELD THIS TURN on ${e.nextDate} (${e.type}). Resolve it in electionResult: held true, won true or false (weigh the polls, the stats, the player's record and the orders; be honest, a bad record loses), a one-paragraph summary of the night, and the final results with the player's party flagged isPlayer. If won, return nextElection with the NEW term's type, nextDate (per the real constitutional calendar), system and fresh polls (3 to 6 parties, the player's flagged isPlayer); if lost, nextElection is null and the game ends.`,
       ]
     : campaign
-      ? [`CAMPAIGN SEASON: the next election (${e.type}) is on ${e.nextDate}, within six months. Campaign events, rallies, debates, defections, scandals and poll swings should shape the turn. Keep election.nextDate exactly ${e.nextDate}; electionResult must be null.`]
-      : [`The next election (${e.type}) is on ${e.nextDate}, not yet in range. Keep election.nextDate exactly ${e.nextDate}; electionResult must be null.`];
-  if (!e.polls.length) electionLines.push("The polls are empty: fill election.polls (3 to 6 parties or candidates, the player's flagged isPlayer) from the real situation and the current stats.");
+      ? [`CAMPAIGN SEASON: the next election (${e.type}) is on ${e.nextDate}, within six months. Campaign events, rallies, debates, defections, scandals and poll swings should shape the turn. electionResult must be null.`]
+      : [`The next election (${e.type}) is on ${e.nextDate}, not yet in range. electionResult must be null.`];
+  if (!e.polls.length) electionLines.push("The polls are empty: fill them through pollChanges (3 to 6 parties or candidates from the real situation and the current stats, each with leader and isPlayer set, the player's flagged isPlayer true).");
   const news = recentWorldNews(state);
   return [
     `# Task: resolve one turn (TurnResult)`,
@@ -103,6 +112,12 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
     "",
     `# The player's orders for this span`,
     orders.trim() ? orders.trim() : "(none: the player gives no orders this span; the government runs on autopilot and events unfold on their own)",
+    "",
+    `# Size limits for this turn`,
+    `worldNews: ${NEWS_COUNT[span]} items. suggestions: exactly 3.`,
+    chronicleRewriteDue(state)
+      ? `CHRONICLE REWRITE DUE: set chronicleRewrite to the complete standalone summary of the whole game so far (at most 350 words, using the chronicle above plus this turn) and chronicleAdd to "".`
+      : `chronicleAdd: 1 to 3 sentences about this turn. chronicleRewrite: null.`,
     "",
     `# Guidance`,
     sc.turnGuidance,

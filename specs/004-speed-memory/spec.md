@@ -84,3 +84,4 @@ Bench: real `ClaudeCliProvider` + real prompts through a transparent `claude` wr
 |---|---|---|---|---|---|---|---|
 | 0 baseline | 53.2 | 8,933 | 24,853 | 7,141 | 7.6 | 4.3 | 3 internal turns (schema tool call + repeat) |
 | 1 no --json-schema | 34.6 | 4,715 | 24,853 | 12,137 | 8.2 | 4.3 | runs 34.6 / 24.2 / 53.2; run 3 hit the one-retry path (2 calls) |
+| 2 lean output | 20.8 | 2,670 | 25,228 | 12,531 | 7.6 | 4.3 | runs 20.8 / 20.2 / 27.6 s; out tokens 2,655 / 2,670 / 3,507 |

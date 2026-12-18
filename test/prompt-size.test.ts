@@ -34,7 +34,7 @@ describe("SC7: prompt size stays bounded", () => {
             advisorBrief: LONG,
             diplomaticMessages: [{ iso2: "US", text: LONG }],
             relationUpdates: [{ country: "France", iso2: "FR", score: 10, status: null, office: null, note: `note ${i} ${LONG}` }],
-            chronicle: "Chronicle. ".repeat(100),
+            chronicleAdd: "Chronicle. ".repeat(20),
           }),
         ),
       );

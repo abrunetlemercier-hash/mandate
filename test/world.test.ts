@@ -17,7 +17,7 @@ import { deepFreeze, makeState, UUID } from "./helpers.ts";
 const sc = await loadScenario();
 const turn = (over: Record<string, unknown> = {}) => TurnResultSchema.parse(fakeTurn(over));
 const near = (nextDate: string) => makeState({ date: "2030-08-20", election: { ...makeState().election, nextDate } });
-const won = { held: true, won: true, summary: "A narrow win.", results: [{ party: "Government Party", pct: 38, isPlayer: true }, { party: "Opposition Party", pct: 35, isPlayer: false }] };
+const won = { held: true, won: true, summary: "A narrow win.", results: [{ party: "Government Party", pct: 38, isPlayer: true }, { party: "Opposition Party", pct: 35, isPlayer: false }], nextElection: null as unknown };
 
 describe("span date math (SC2)", () => {
   it("week = 7 days, fortnight = 14 days", () => {
@@ -44,7 +44,7 @@ describe("elections (SC3)", () => {
     const s = near("2030-09-01"); // 2030-08-20 + 14d = 09-03 crosses; use week => 08-27 not crossed
     const out = applyTurnResult(
       s,
-      turn({ election: fakeElection({ nextDate: "2031-01-01", polls: [{ party: "A", leader: "x", pct: 140, isPlayer: true }, { party: "B", leader: "y", pct: 20, isPlayer: false }, { party: "C", leader: "z", pct: 10, isPlayer: false }] }), electionResult: won }),
+      turn({ pollChanges: [{ party: "Government Party", pct: 140, leader: null, isPlayer: null }], electionResult: { ...won, nextElection: fakeElection({ nextDate: "2031-01-01" }) } }),
       "week",
     );
     assert.equal(out.date, "2030-08-27");
@@ -56,16 +56,17 @@ describe("elections (SC3)", () => {
 
   it("crossed + won: new term, new nextDate in the future, lastElection set", () => {
     const s = near("2030-09-01");
-    const out = applyTurnResult(s, turn({ election: fakeElection({ nextDate: "2034-09-01" }), electionResult: won }), "fortnight");
+    const out = applyTurnResult(s, turn({ electionResult: { ...won, nextElection: fakeElection({ nextDate: "2034-09-01" }) } }), "fortnight");
     assert.equal(out.election.nextDate, "2034-09-01");
     assert.ok(out.election.nextDate > out.date);
     assert.deepEqual(out.lastElection, { date: "2030-09-01", won: true, summary: "A narrow win.", results: won.results });
+    assert.equal(out.election.polls.length, 3, "fresh polls of the new term");
     assert.equal(out.gameOver.over, false);
     assert.ok(out.log.some((e) => e.kind === "election"));
   });
 
   it("crossed + won with a bad nextDate: old date + 4 years", () => {
-    const out = applyTurnResult(near("2030-09-01"), turn({ election: fakeElection({ nextDate: "2030-01-01" }), electionResult: won }));
+    const out = applyTurnResult(near("2030-09-01"), turn({ electionResult: { ...won, nextElection: fakeElection({ nextDate: "2030-01-01" }) } }));
     assert.equal(out.election.nextDate, "2034-09-01");
   });
 
@@ -285,7 +286,7 @@ describe("v1 -> v2 migration (SC8)", () => {
     const next = await playTurn(p, sc, s, "go");
     assert.match(p.lastPrompt, /polls are empty/);
     assert.equal(next.date, "2027-01-15");
-    assert.equal(next.election.polls.length, 3);
+    assert.equal(next.election.polls.length, 1); // pollChanges adds the party named by the fake turn
     await store.put(next);
     assert.equal(JSON.parse(await readFile(file, "utf8")).version, 2);
   });
