@@ -2,19 +2,55 @@ import { toStrictJsonSchema } from "../schema.ts";
 import { DEFAULT_TIMEOUT_MS, parseJsonLoose, runCli } from "./exec.ts";
 import { LLMError, type GenerateRequest, type LLMProvider } from "./types.ts";
 
+/**
+ * Why no --json-schema: with it, Claude Code emits the JSON as a StructuredOutput tool call and then
+ * writes it a second time as the final text (3 internal turns, output generated twice). We put the
+ * schema in the system prompt instead (constant per call type, so it caches), read the JSON from
+ * `result`, and validate with zod ourselves. See specs/004-speed-memory.
+ */
+export function outputInstruction(schemaJson: string): string {
+  return [
+    "",
+    "OUTPUT FORMAT: reply with ONE JSON object only: no code fences, no prose before or after. It must validate against this JSON Schema (every property is required; use null where a value is nullable; no extra properties):",
+    schemaJson,
+  ].join("\n");
+}
+
 export class ClaudeCliProvider implements LLMProvider {
   name = "claude";
   constructor(private model: string = "sonnet") {}
 
   async generate<T>(req: GenerateRequest<T>): Promise<T> {
+    const system = req.system + outputInstruction(JSON.stringify(toStrictJsonSchema(req.schema)));
+    const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const first = await this.call(system, req.prompt, timeoutMs);
+    const attempt = check(req, first);
+    if (attempt.ok) return attempt.data;
+    // ONE retry: tell the model what was wrong with its own answer.
+    const retryPrompt = [
+      req.prompt,
+      "",
+      "# Your previous answer was rejected",
+      `Problem: ${attempt.problem}`,
+      "Your previous answer (do not repeat the mistake):",
+      first.slice(0, 30_000),
+      "",
+      `Return the complete corrected ${req.schemaName} JSON object now, nothing else.`,
+    ].join("\n");
+    const second = await this.call(system, retryPrompt, timeoutMs);
+    const again = check(req, second);
+    if (again.ok) return again.data;
+    throw new LLMError(`${req.schemaName} failed after one retry: ${again.problem}`, second);
+  }
+
+  /** One CLI call; returns the model's final text. Throws LLMError on CLI-level failure. */
+  private async call(system: string, prompt: string, timeoutMs: number): Promise<string> {
     const bin = process.env.CLAUDE_BIN || "claude";
-    const jsonSchema = JSON.stringify(toStrictJsonSchema(req.schema));
     // No --bare: it skips the keychain and breaks subscription auth.
     const args = [
       "-p",
       "--output-format", "json",
-      "--json-schema", jsonSchema,
-      "--system-prompt", req.system,
+      "--system-prompt", system,
       "--tools", "",
       "--strict-mcp-config",
       "--setting-sources", "",
@@ -22,7 +58,7 @@ export class ClaudeCliProvider implements LLMProvider {
       "--disable-slash-commands",
       "--model", this.model,
     ];
-    const { stdout, stderr, code } = await runCli(bin, args, req.prompt, req.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const { stdout, stderr, code } = await runCli(bin, args, prompt, timeoutMs);
     let envelope: Record<string, unknown>;
     try {
       envelope = JSON.parse(stdout) as Record<string, unknown>;
@@ -33,25 +69,25 @@ export class ClaudeCliProvider implements LLMProvider {
       const msg = typeof envelope.result === "string" ? envelope.result : stderr;
       throw new LLMError(`claude reported an error: ${msg.slice(0, 200)}`, stdout);
     }
-    let payload: unknown = envelope.structured_output;
-    if (payload === undefined || payload === null) {
-      try {
-        payload = parseJsonLoose(String(envelope.result ?? ""));
-      } catch {
-        throw new LLMError("claude returned no structured output", stdout);
-      }
-    }
-    const parsed = req.schema.safeParse(payload);
-    if (!parsed.success) {
-      throw new LLMError(`${req.schemaName} failed validation: ${summarize(parsed.error.issues)}`, JSON.stringify(payload));
-    }
-    return parsed.data;
+    return String(envelope.result ?? "");
   }
 }
 
-export function summarize(issues: { path: PropertyKey[]; message: string }[]): string {
+function check<T>(req: GenerateRequest<T>, text: string): { ok: true; data: T } | { ok: false; problem: string } {
+  let payload: unknown;
+  try {
+    payload = parseJsonLoose(text);
+  } catch {
+    return { ok: false, problem: "the answer was not a parseable JSON object" };
+  }
+  const parsed = req.schema.safeParse(payload);
+  if (!parsed.success) return { ok: false, problem: summarize(parsed.error.issues, 8) };
+  return { ok: true, data: parsed.data };
+}
+
+export function summarize(issues: { path: PropertyKey[]; message: string }[], max = 3): string {
   return issues
-    .slice(0, 3)
+    .slice(0, max)
     .map((i) => `${i.path.map(String).join(".") || "(root)"}: ${i.message}`)
     .join("; ");
 }

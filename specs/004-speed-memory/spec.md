@@ -75,3 +75,12 @@ the cached system prompt, JSON parsed from `result`, validated by zod): 33.8 s /
   pollChanges, lore trigger matching and budget, compact vs full entities, span clamps, gameOver rule,
   realdata parse with fixtures (no network in tests).
 - Real smoke: new Germany game (with real data), 2 turns, 1 diplomacy, 1 advisor; all validate.
+
+## Results
+
+Bench: real `ClaudeCliProvider` + real prompts through a transparent `claude` wrapper (usage read from the CLI envelope), Germany save at turn 2, fortnight, sonnet, 3 runs, median. "Prompt" = user prompt chars; "System" = system prompt chars incl. schema (cached). Output tokens summed over all CLI calls of the request (a retry counts).
+
+| After change | Turn secs | Turn out tok | Turn prompt | Turn sys | Advisor secs | Diplomacy secs | Notes |
+|---|---|---|---|---|---|---|---|
+| 0 baseline | 53.2 | 8,933 | 24,853 | 7,141 | 7.6 | 4.3 | 3 internal turns (schema tool call + repeat) |
+| 1 no --json-schema | 34.6 | 4,715 | 24,853 | 12,137 | 8.2 | 4.3 | runs 34.6 / 24.2 / 53.2; run 3 hit the one-retry path (2 calls) |
