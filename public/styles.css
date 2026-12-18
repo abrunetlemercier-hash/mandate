@@ -159,7 +159,7 @@ textarea.advisor-q { min-height: 52px; resize: vertical; font-family: var(--sans
 .tab.on { border-color: var(--amber); color: var(--amber); }
 .worldwrap { position: relative; min-height: 160px; }
 .mapload { padding: 60px 0; text-align: center; }
-svg.wmap { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 3px; background: #09121a; cursor: grab; touch-action: none; user-select: none; }
+svg.wmap { display: block; width: 100%; height: 500px; border: 1px solid var(--line); border-radius: 3px; background: #09121a; cursor: grab; touch-action: none; user-select: none; }
 svg.wmap.grab { cursor: grabbing; }
 svg.wmap .ocean { fill: #09121a; }
 svg.wmap .grat { fill: none; stroke: #16222d; stroke-width: .5; vector-effect: non-scaling-stroke; }
@@ -272,3 +272,7 @@ textarea.orders.flash { animation: ordflash 1.5s ease-out; }
   .tick-view { overflow-x: auto; } .tick-set.dup { display: none; } .tick-track { width: auto; }
   .res-sum.pre, .verdict.pre { opacity: 1; }
 }
+
+@media (max-width: 700px) { svg.wmap { height: 340px; } }
+.zoomctl { flex-direction: row; flex-wrap: wrap; max-width: 260px; }
+.zoomctl button.txt { width: auto; padding: 2px 9px; font-size: 12px; }

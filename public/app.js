@@ -274,7 +274,7 @@ const NUM2ISO = {};          // numeric id (string) -> iso2
 const NAME2ISO = {};         // lower-case name -> iso2
 const WM = {                 // world map, built once and kept across renders
   ready: false, promise: null, svg: null, land: null, pins: null, paths: new Map(), cls: new Map(),
-  cent: new Map(), names: new Map(), base: null, vb: null, tip: null, moved: false, raf: 0, tween: 0,
+  cent: new Map(), ll: new Map(), box: new Map(), aspect: 1.56, needHome: true, names: new Map(), base: null, vb: null, tip: null, moved: false, raf: 0, tween: 0,
 };
 const KPROJ = 200; // projection scale (units per radian)
 
@@ -310,7 +310,7 @@ function ringPath(pts, shift) {
 function countryGeometry(feature) {
   const g = feature.geometry; if (!g) return null;
   const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
-  let d = "", best = null, bestArea = -1;
+  let d = "", best = null, bestArea = -1, bestBox = null;
   for (const poly of polys) {
     poly.forEach((ring, ri) => {
       if (ring.length < 3) return;
@@ -327,14 +327,19 @@ function countryGeometry(feature) {
           a += c; cx += (x0 + x1) * c; cy += (y0 + y1) * c;
         }
         const area = Math.abs(a) / 2;
-        if (area > bestArea && a !== 0) { bestArea = area; best = [cx / (3 * a), cy / (3 * a)]; }
+        if (area > bestArea && a !== 0) {
+          bestArea = area; best = [cx / (3 * a), cy / (3 * a)];
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const [L, la] of pts) { const [px, py] = project(L, la); if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; }
+          bestBox = { x0, y0, x1, y1 };
+        }
       }
     });
   }
   if (!d) return null;
-  let cent = null;
-  if (best) { let lon = best[0]; while (lon > 180) lon -= 360; while (lon < -180) lon += 360; cent = project(lon, best[1]); }
-  return { d, cent };
+  let cent = null, ll = null;
+  if (best) { let lon = best[0]; while (lon > 180) lon -= 360; while (lon < -180) lon += 360; cent = project(lon, best[1]); ll = [lon, best[1]]; }
+  return { d, cent, ll, box: bestBox };
 }
 
 function loadWorld() {
@@ -357,8 +362,7 @@ function buildWorld(features) {
   const base = { x: x0 - 2, y: y0 - 2, w: x1 - x0 + 4, h: y1 - y0 + 4 };
   WM.base = base; WM.vb = { ...base };
   const svg = mk("svg", { viewBox: `${base.x} ${base.y} ${base.w} ${base.h}`, class: "wmap", role: "img", "aria-label": "World map" });
-  svg.style.aspectRatio = `${base.w} / ${base.h}`;
-  svg.append(mk("rect", { class: "ocean", x: base.x, y: base.y, width: base.w, height: base.h }));
+  svg.append(mk("rect", { class: "ocean", x: base.x - 4000, y: base.y - 4000, width: base.w + 8000, height: base.h + 8000 }));
   let g = "";
   for (let lon = -180; lon <= 180; lon += 30) { for (let lat = -58; lat <= 84; lat += 6) { const [x, y] = project(lon, lat); g += (lat === -58 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1); } }
   for (let lat = -30; lat <= 60; lat += 30) { for (let lon = -180; lon <= 180; lon += 10) { const [x, y] = project(lon, lat); g += (lon === -180 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1); } }
@@ -370,7 +374,7 @@ function buildWorld(features) {
     const key = f.id != null ? String(f.id) : "x" + land.childNodes.length;
     const p = mk("path", { class: "c", d: geo.d, "data-k": key });
     land.append(p); WM.paths.set(key, p); WM.names.set(key, (f.properties && f.properties.name) || "");
-    if (geo.cent) WM.cent.set(key, geo.cent);
+    if (geo.cent) { WM.cent.set(key, geo.cent); WM.ll.set(key, geo.ll); if (geo.box) WM.box.set(key, geo.box); }
   }
   svg.append(land);
   WM.land = land;
@@ -380,13 +384,41 @@ function buildWorld(features) {
   wireWorldEvents(svg);
 }
 
-function resetWorldView() { if (WM.base) { WM.vb = { ...WM.base }; applyVB(); } }
+function resetWorldView() { WM.needHome = true; WM.home = null; }
+function worldView() { // whole world, fitted to the panel's width and centred vertically
+  const b = WM.base, w = b.w, h2 = w / WM.aspect;
+  return { x: b.x, y: b.y + b.h / 2 - h2 / 2, w, h: h2 };
+}
+// Home view: the player's country plus partners within ~3,500 km, padded to at least 40x25 degrees.
+function homeView(st) {
+  const iso = ISO[st.countryIso2], key = iso && iso.numeric, box0 = key && WM.box.get(key);
+  if (!box0) return worldView();
+  let { x0, y0, x1, y1 } = box0;
+  const me = WM.ll.get(key), rad = Math.PI / 180;
+  const dist = (a, b) => 6371 * Math.acos(clamp(Math.sin(a[1] * rad) * Math.sin(b[1] * rad) + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.cos((a[0] - b[0]) * rad), -1, 1));
+  for (const r of st.relations) {
+    const ri = ISO[relIso(r)], rk = ri && ri.numeric, ll = rk && WM.ll.get(rk), c = rk && WM.cent.get(rk);
+    if (!ll || !c || dist(me, ll) > 3500) continue;
+    x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]); y0 = Math.min(y0, c[1]); y1 = Math.max(y1, c[1]);
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const minW = 40 * 0.8707 * rad * KPROJ, minH = 25 * 1.007 * rad * KPROJ; // 40 deg lon x 25 deg lat, in map units
+  let w = Math.max((x1 - x0) * 1.25, minW), hh = Math.max((y1 - y0) * 1.25, minH);
+  if (w / hh < WM.aspect) w = hh * WM.aspect; else hh = w / WM.aspect;
+  return clampVB({ x: cx - w / 2, y: cy - hh / 2, w, h: hh });
+}
+function syncAspect() {
+  if (!WM.svg) return;
+  const r = WM.svg.getBoundingClientRect();
+  if (r.width > 50 && r.height > 50) WM.aspect = r.width / r.height;
+}
 
 // ---------- zoom and pan (viewBox) ----------
 function clampVB(v) {
   const b = WM.base;
-  v.w = clamp(v.w, b.w / 18, b.w); v.h = v.w * b.h / b.w;
-  v.x = clamp(v.x, b.x, b.x + b.w - v.w); v.y = clamp(v.y, b.y, b.y + b.h - v.h);
+  v.w = clamp(v.w, b.w / 18, b.w); v.h = v.w / WM.aspect;
+  v.x = clamp(v.x, b.x, b.x + b.w - v.w);
+  v.y = v.h >= b.h ? b.y + b.h / 2 - v.h / 2 : clamp(v.y, b.y, b.y + b.h - v.h);
   return v;
 }
 function applyVB() {
@@ -410,7 +442,7 @@ function tweenVB(target) {
   requestAnimationFrame(step);
 }
 function zoomBy(factor, fx = .5, fy = .5) {
-  const v = WM.vb, w = clamp(v.w * factor, WM.base.w / 18, WM.base.w), h2 = w * WM.base.h / WM.base.w;
+  const v = WM.vb, w = clamp(v.w * factor, WM.base.w / 18, WM.base.w), h2 = w / WM.aspect;
   tweenVB({ x: v.x + fx * v.w - fx * w, y: v.y + fy * v.h - fy * h2, w, h: h2 });
 }
 function scalePins() {
@@ -418,13 +450,13 @@ function scalePins() {
   const px = WM.svg.getBoundingClientRect().width || 800, k = WM.vb.w / px;
   for (const p of WM.pins.childNodes) p.setAttribute("transform", `translate(${p.__x} ${p.__y}) scale(${k})`);
 }
-window.addEventListener("resize", () => scalePins());
+window.addEventListener("resize", () => { syncAspect(); applyVB(); });
 
 function wireWorldEvents(svg) {
   svg.addEventListener("wheel", (e) => {
     e.preventDefault(); WM.tween++;
     const r = svg.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-    const w = clamp(WM.vb.w * Math.exp(clamp(e.deltaY, -120, 120) * 0.0016), WM.base.w / 18, WM.base.w), hh = w * WM.base.h / WM.base.w;
+    const w = clamp(WM.vb.w * Math.exp(clamp(e.deltaY, -120, 120) * 0.0016), WM.base.w / 18, WM.base.w), hh = w / WM.aspect;
     WM.vb = { x: WM.vb.x + fx * WM.vb.w - fx * w, y: WM.vb.y + fy * WM.vb.h - fy * hh, w, h: hh };
     scheduleVB();
   }, { passive: false });
@@ -518,10 +550,11 @@ function updateWorld(st) {
     const ring = document.createElementNS(NS, "circle"); ring.setAttribute("class", "ring"); ring.setAttribute("r", sev === "crisis" ? 7 : 5.5);
     ring.style.stroke = SEV_COLOR[sev];
     const dot = document.createElementNS(NS, "circle"); dot.setAttribute("class", "dot"); dot.setAttribute("r", sev === "crisis" ? 5 : 4); dot.style.fill = SEV_COLOR[sev];
-    g.append(ring, dot);
+    const inner = document.createElementNS(NS, "g"); inner.append(ring, dot); g.append(inner);
     g.__iso = iso; g.__news = n;
-    const ang = i * 2.4, off = i ? 7 * WM.vb.w / 800 : 0; // stack pins of one country side by side
-    g.__x = c[0] + Math.cos(ang) * off * 3; g.__y = c[1] + Math.sin(ang) * off * 3;
+    const ang = i * 2.4, off = i ? 16 : 0; // stack pins of one country side by side (screen px)
+    inner.setAttribute("transform", `translate(${(Math.cos(ang) * off).toFixed(1)} ${(Math.sin(ang) * off).toFixed(1)})`);
+    g.__x = c[0]; g.__y = c[1];
     WM.pins.append(g);
   }
   scalePins();
@@ -534,7 +567,7 @@ function selectCountry(iso, zoom) {
   if (slot) slot.replaceChildren(...(S.selCountry ? [countryCard(S.selCountry)] : []));
   if (zoom && iso && WM.ready && ISO[iso]) {
     const c = WM.cent.get(ISO[iso].numeric);
-    if (c) { const w = WM.base.w / 3.2, hh = w * WM.base.h / WM.base.w; tweenVB({ x: c[0] - w / 2, y: c[1] - hh / 2, w, h: hh }); }
+    if (c) { const w = Math.min(WM.vb.w, WM.base.w / 3.2), hh = w / WM.aspect; tweenVB({ x: c[0] - w / 2, y: c[1] - hh / 2, w, h: hh }); }
   }
 }
 
@@ -841,9 +874,12 @@ function worldBody(st) {
     const ctl = h("div", { class: "zoomctl" },
       h("button", { type: "button", "aria-label": "Zoom in", onclick: () => zoomBy(1 / 1.7) }, "+"),
       h("button", { type: "button", "aria-label": "Zoom out", onclick: () => zoomBy(1.7) }, "−"),
-      h("button", { type: "button", "aria-label": "Reset view", title: "Reset view", onclick: () => tweenVB(WM.base) }, "⟲"));
+      h("button", { type: "button", "aria-label": "Home view", title: "Back to your region", onclick: () => tweenVB(homeView(S.state)) }, "⟲"),
+      h("button", { type: "button", class: "txt", title: "Show the whole world", onclick: () => tweenVB(worldView()) }, "Whole world"));
     WM.tip = h("div", { class: "wtip", hidden: true });
     wrap.replaceChildren(WM.svg, ctl, WM.tip, h("div", { class: "ccard-slot" }, S.selCountry ? countryCard(S.selCountry) : null));
+    syncAspect();
+    if (WM.needHome) { WM.needHome = false; WM.vb = homeView(S.state || st); applyVB(); }
     updateWorld(S.state || st);
   };
   if (WM.ready) POST.push(mount);
