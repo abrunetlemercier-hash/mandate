@@ -75,6 +75,16 @@ Saves are plain JSON, one file per game, in `data/saves/<uuid>.json`, written at
 and message. A failed or malformed LLM answer never changes a save. `data/` is gitignored; delete a game in
 the UI or remove its file.
 
+## Real data and credits
+
+A new game fetches real figures once, caches them in `data/cache/` (30 days) and hands them to the genesis
+prompt as ground truth; if a fetch fails the game starts without them (`src/realdata.ts`).
+
+- Economy and demography: [World Bank Open Data](https://data.worldbank.org), licence CC BY 4.0 (GDP, GDP growth,
+  inflation, unemployment, central government debt, population, military expenditure).
+- Elections: [ParlGov](https://www.parlgov.org) `view_election.csv` (Doring and Manow), licence CC BY-SA
+  (the country's last two parliamentary elections).
+
 ## Development
 
 ```
@@ -82,5 +92,5 @@ npm test          # node:test via tsx, fake provider only, no LLM calls
 npm run typecheck # tsc --noEmit
 ```
 
-Design: `specs/001-mandate/`, `specs/002-advisor-map/`, `specs/003-world-stage/` (spec, plan, tasks). The scenario brief (the game master's rules) is
+Design: `specs/001-mandate/`, `specs/002-advisor-map/`, `specs/003-world-stage/`, `specs/004-speed-memory/` (spec, plan, tasks). The scenario brief (the game master's rules) is
 `scenarios/nation-today.json`.

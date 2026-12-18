@@ -259,13 +259,14 @@ export function diplomacyPrompt(sc: Scenario, state: WorldState, rel: Relation, 
   ].join("\n");
 }
 
-export function genesisPrompt(sc: Scenario, country: string, difficulty: Difficulty, todayIso: string): string {
+export function genesisPrompt(sc: Scenario, country: string, difficulty: Difficulty, todayIso: string, realData = ""): string {
   const today = todayIso.slice(0, 10);
   return [
     `# Task: create the starting world (Genesis)`,
     `Country led by the player: ${country}`,
     `Difficulty: ${difficulty}`,
     `Today's real date: ${dateLabel(today)} (${today}). Use the real situation of the country as of this date. startDate must be within the 120 days up to today (YYYY-MM-DD).`,
+    ...(realData ? ["", realData] : []),
     "",
     "Return the Genesis JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",
   ].join("\n");

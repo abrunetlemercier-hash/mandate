@@ -87,3 +87,16 @@ Bench: real `ClaudeCliProvider` + real prompts through a transparent `claude` wr
 | 2 lean output | 20.8 | 2,670 | 25,228 | 12,531 | 7.6 | 4.3 | runs 20.8 / 20.2 / 27.6 s; out tokens 2,655 / 2,670 / 3,507 |
 | 3 lorebook + compact entities + guidance in cached system | 22.0 | 2,855 | 13,756 | 18,196 | 8.0 | 4.3 | runs 35.2 (retry, 2 calls) / 17.7 / 22.0 s; a further 6-run set: median 18.5 s, 2,338 tok, no retries. Advisor prompt 12,837 (was 18,675), diplomacy 2,594; one advisor run hit the retry. Germany save has no lore yet, so no lore text in these prompts |
 | 4 plausibility rules | 18.9 | 2,361 | 13,939 | 18,314 | 8.1 | 4.4 | runs 18.5 / 19.2 / 18.9 s, no retries. The first attempt had the advisor answer in prose (2 of 3 runs retried, 15.7 s): fixed by saying in the system prompt and the last prompt line that the whole reply is the JSON object (prose inside its string fields); the run above is after the fix |
+| 5 real data (genesis only; turn path unchanged, entity matching tightened) | 24.5 | 3,159 | 13,371 | 18,314 | 7.9 | 4.4 | runs 18.6 / 38.6 (retry, 2 calls) / 24.5 s. A further 8-run set: median 21.8 s, 2,593 tok, no retries (range 17.2-26.1 s, 2,135-3,398 tok) |
+
+### Summary against the targets (Germany save, turn 2, fortnight, sonnet)
+
+- T-speed: turn 53.2 s -> about 19-24 s median (target 25 s): met. Advisor 7.9 s and diplomacy 4.4 s (target 10 s): met.
+- T-tokens, output: 8,933 -> 2.4-2.6k median (target 2,500): at the line, not clearly under; run-to-run spread is wide (2.1k-3.4k) and is mostly narrative length, which the spec forbids shortening. Not optimised further.
+- T-tokens, prompt: 24,853 -> 13,371 chars (target 14k): met. A fresh 2-turn Germany game with 4 lore entries is 14.3k. Bounded at turn 200 (test `prompt-size`): chronicle capped at 4,500 chars, lore at 2,500 chars, entities compact.
+- The guidance (5.4k chars) moved from the uncached turn prompt into the per-call-type system prompt, which caches. System prompt is now 18.3k chars for turns (cached).
+- One validation retry still occurs in roughly 1 turn in 10 (the model's JSON fails zod once); it costs one extra call and is counted in the medians above.
+
+### Real smoke (fresh Germany game, real Claude sonnet, `MANDATE_DATA_DIR` temp, port 4399)
+
+New game with real data 63.5 s (includes the World Bank and ParlGov fetch, cached afterwards in `cache/`); turn 1: 18.8 s; turn 2: 19.7 s; diplomacy (FR): 4.3 s; advisor: 8.0 s. All HTTP 200 and all validated; lore grew 0 -> 2 -> 4 entries; no "Adjusted by rules" entries were needed.

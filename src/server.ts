@@ -7,6 +7,7 @@ import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendDiplomacy, 
 import { LLMError } from "./providers/types.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import { makeProvider } from "./providers/index.ts";
+import { getRealData, realDataBlock } from "./realdata.ts";
 import type { WorldState } from "./schema.ts";
 import { DifficultySchema, SettingsSchema, SpanSchema, type Settings } from "./schema.ts";
 import { BadIdError, Store } from "./store.ts";
@@ -82,6 +83,8 @@ export interface ServerOptions {
   store?: Store;
   /** Test hook: use this provider instead of the one chosen in settings. */
   provider?: (s: Settings) => LLMProvider;
+  /** Test hook: replaces the World Bank / ParlGov fetch. Returns the REAL DATA prompt block ('' for none). */
+  realData?: (country: string) => Promise<string>;
 }
 
 export function createApp(opts: ServerOptions = {}): { server: Server; store: Store } {
@@ -101,7 +104,8 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       if (method === "POST") {
         const body = parseBody(NewGameBody, await readJson(req));
         const sc = await loadScenario();
-        const state = await newGame(providerFor(await store.getSettings()), sc, body);
+        const real = opts.realData ? await opts.realData(body.country) : realDataBlock(await getRealData(body.country, { cacheDir: join(store.dir, "cache") }));
+        const state = await newGame(providerFor(await store.getSettings()), sc, body, new Date(), real);
         await store.put(state);
         return send(res, 200, state);
       }

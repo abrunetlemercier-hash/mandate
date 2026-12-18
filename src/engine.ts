@@ -41,12 +41,13 @@ export async function newGame(
   sc: Scenario,
   input: { country: string; difficulty: Difficulty },
   now: Date = new Date(),
+  realData = "",
 ): Promise<WorldState> {
   const country = input.country.trim();
   const iso = now.toISOString();
   const g = await provider.generate({
     system: systemPrompt(sc, "genesis"),
-    prompt: genesisPrompt(sc, country, input.difficulty, iso),
+    prompt: genesisPrompt(sc, country, input.difficulty, iso, realData),
     schema: GenesisSchema,
     schemaName: "Genesis",
     timeoutMs: GENESIS_TIMEOUT_MS,

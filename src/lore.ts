@@ -58,10 +58,11 @@ export function addLore(lore: LoreEntry[], adds: { keys: string[]; text: string 
 
 // --- entity triggering -----------------------------------------------------
 
-function mentioned(trigger: string, name: string): boolean {
+function mentioned(trigger: string, name: string, byParts: boolean): boolean {
   if (hasWord(trigger, name)) return true;
-  // "Wendt" for "Katrin Wendt": any name word of 4+ letters counts
-  return name.split(/[\s,()/-]+/).some((w) => w.length >= 4 && hasWord(trigger, w));
+  // people are referred to by surname ("Wendt" for "Katrin Wendt"): any name word of 4+ letters counts.
+  // Places, factions and countries share generic words ("North", "Party"), so they need the full name.
+  return byParts && name.split(/[\s,()/-]+/).some((w) => w.length >= 4 && hasWord(trigger, w));
 }
 
 export interface Split<T> {
@@ -69,12 +70,12 @@ export interface Split<T> {
   others: string[];
 }
 
-function split<T>(items: T[], trigger: string, nameOf: (x: T) => string, line: (x: T) => string): Split<T> {
+function split<T>(items: T[], trigger: string, nameOf: (x: T) => string, line: (x: T) => string, byParts = false): Split<T> {
   const t = trigger.toLowerCase();
   const full: T[] = [];
   const others: string[] = [];
   for (const it of items) {
-    if (mentioned(t, nameOf(it))) full.push(it);
+    if (mentioned(t, nameOf(it), byParts)) full.push(it);
     else others.push(line(it));
   }
   return { full, others };
@@ -85,7 +86,7 @@ export const factionLine = (f: Faction) => `${f.id} | ${f.name} | ${f.stance} | 
 export const regionLine = (r: Region) => `${r.id} | ${r.name} | ${r.control} | unrest ${r.unrest}`;
 export const relationLine = (r: Relation) => `${r.iso2 || "--"} | ${r.country} | ${r.status} | score ${r.score}`;
 
-export const splitCharacters = (cs: Character[], trigger: string) => split(cs, trigger, (c) => c.name, characterLine);
+export const splitCharacters = (cs: Character[], trigger: string) => split(cs, trigger, (c) => c.name, characterLine, true);
 export const splitFactions = (fs: Faction[], trigger: string) => split(fs, trigger, (f) => f.name, factionLine);
 export const splitRegions = (rs: Region[], trigger: string) => split(rs, trigger, (r) => r.name, regionLine);
 export const splitRelations = (rs: Relation[], trigger: string) => split(rs, trigger, (r) => r.country, relationLine);
