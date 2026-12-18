@@ -11,7 +11,7 @@ import { LLMError, type GenerateRequest, type LLMProvider } from "./types.ts";
 export function outputInstruction(schemaJson: string): string {
   return [
     "",
-    "OUTPUT FORMAT: reply with ONE JSON object only: no code fences, no prose before or after. It must validate against this JSON Schema (every property is required; use null where a value is nullable; no extra properties):",
+    "OUTPUT FORMAT: your whole reply is ONE JSON object, starting with { and ending with }: no code fences, no prose before or after (any answer, advice or narrative text goes INSIDE its string fields). It must validate against this JSON Schema (every property is required; use null where a value is nullable; no extra properties):",
     schemaJson,
   ].join("\n");
 }

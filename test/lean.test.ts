@@ -14,13 +14,13 @@ describe("spec 004 change 2: lean turn output", () => {
   it("pollChanges moves only the named parties (case-insensitive), clamps, adds new ones up to 6", () => {
     const e = fakeElection() as any;
     const out = applyPollChanges(e, [
-      { party: "greens", pct: 12.5, leader: null, isPlayer: null },
+      { party: "greens", pct: 13, leader: null, isPlayer: null },
       { party: "Pirates", pct: 4, leader: "P. Leader", isPlayer: false },
       { party: "Opposition Party", pct: 140, leader: null, isPlayer: null },
     ]);
-    assert.equal(out.polls.find((p) => p.party === "Greens")!.pct, 12.5);
+    assert.equal(out.polls.find((p) => p.party === "Greens")!.pct, 13);
     assert.equal(out.polls.find((p) => p.party === "Government Party")!.pct, 36, "unmentioned party untouched");
-    assert.equal(out.polls.find((p) => p.party === "Opposition Party")!.pct, 100);
+    assert.equal(out.polls.find((p) => p.party === "Opposition Party")!.pct, 37, "capped at +4");
     assert.deepEqual(out.polls.find((p) => p.party === "Pirates"), { party: "Pirates", leader: "P. Leader", pct: 4, isPlayer: false });
     const many = applyPollChanges(e, Array.from({ length: 10 }, (_, i) => ({ party: `X${i}`, pct: 1, leader: null, isPlayer: null })));
     assert.equal(many.polls.length, 6);

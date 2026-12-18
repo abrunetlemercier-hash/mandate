@@ -8,18 +8,18 @@ import { deepFreeze, makeState } from "./helpers.ts";
 const turn = (over: Record<string, unknown> = {}) => TurnResultSchema.parse(fakeTurn(over));
 
 describe("applyTurnResult", () => {
-  it("clamps stat deltas to +-15 and stats to 0..100, treasury unbounded", () => {
+  it("clamps stat deltas to the span limit (fortnight 8) and stats to 0..100, treasury unbounded", () => {
     const s = makeState();
     const out = applyTurnResult(
       s,
-      turn({ statDeltas: { approval: 99, stability: -99, economy: 15, security: -15, diplomacy: 0, treasury: -250 } }),
+      turn({ statDeltas: { approval: 99, stability: -99, economy: 8, security: -8, diplomacy: 0, treasury: -250 } }),
     );
-    assert.equal(out.stats.approval, 70); // 55 + 15
-    assert.equal(out.stats.stability, 45); // 60 - 15
+    assert.equal(out.stats.approval, 63); // 55 + 8
+    assert.equal(out.stats.stability, 52); // 60 - 8
     assert.equal(out.stats.treasury, 12 - 250);
     const high = applyTurnResult(
       makeState({ stats: { ...s.stats, approval: 95, stability: 5 } }),
-      turn({ statDeltas: { approval: 15, stability: -15, economy: 0, security: 0, diplomacy: 0, treasury: 0 } }),
+      turn({ statDeltas: { approval: 8, stability: -8, economy: 0, security: 0, diplomacy: 0, treasury: 0 } }),
     );
     assert.equal(high.stats.approval, 100);
     assert.equal(high.stats.stability, 0);
@@ -55,7 +55,7 @@ describe("applyTurnResult", () => {
     assert.deepEqual(c1.memory, ["player promised a raise"]);
     assert.equal(out.cast.length, s.cast.length);
     const rel = out.relations.find((r) => r.country === "Neighbourland")!;
-    assert.equal(rel.score, -100);
+    assert.equal(rel.score, -50); // -30 moved at most 20 per turn
     assert.equal(rel.status, "war");
     assert.equal(out.relations.length, s.relations.length);
   });
@@ -119,7 +119,8 @@ describe("applyTurnResult", () => {
       }),
     );
     const added = out.log.slice(s.log.length);
-    assert.deepEqual(added.map((e) => e.kind), ["turn", "event", "event", "message", "world", "world"]);
+    assert.deepEqual(added.map((e) => e.kind), ["turn", "event", "event", "message", "world", "world", "system"]);
+    assert.match(added.at(-1)!.text, /^dropped a message from ghost/);
     assert.ok(added.every((e) => e.turn === 1 && e.date === "2026-03-15"));
     assert.deepEqual(out.chats.c2, [{ from: "character", text: "Boss, we need to talk.", turn: 1 }]);
     assert.equal(out.chats.ghost, undefined);
@@ -127,7 +128,7 @@ describe("applyTurnResult", () => {
 
   it("chronicleAdd appends, chronicleRewrite replaces, blank add keeps the old; suggestions (max 5), gameOver", () => {
     const s = makeState();
-    const out = applyTurnResult(s, turn({ chronicleAdd: "New sentence.", suggestions: ["a", "b", "c", "d", "e", "f", "g"], gameOver: { over: true, reason: "Coup" } }));
+    const out = applyTurnResult(makeState({ stats: { ...s.stats, stability: 8 } }), turn({ chronicleAdd: "New sentence.", suggestions: ["a", "b", "c", "d", "e", "f", "g"], gameOver: { over: true, reason: "Coup" } }));
     assert.equal(out.chronicle, `${s.chronicle} New sentence.`);
     assert.equal(applyTurnResult(s, turn({ chronicleAdd: "", chronicleRewrite: "Fresh summary." })).chronicle, "Fresh summary.");
     assert.equal(out.suggestions.length, 5);

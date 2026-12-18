@@ -49,7 +49,7 @@ describe("elections (SC3)", () => {
     );
     assert.equal(out.date, "2030-08-27");
     assert.equal(out.election.nextDate, "2030-09-01");
-    assert.equal(out.election.polls[0]!.pct, 100);
+    assert.equal(out.election.polls[0]!.pct, 40); // 36 + the fortnight/week cap of 4
     assert.equal(out.lastElection, null);
     assert.ok(!out.log.some((e) => e.kind === "election"));
   });

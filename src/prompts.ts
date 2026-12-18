@@ -1,4 +1,4 @@
-import { turnWindow } from "./apply.ts";
+import { DELTA_LIMIT, turnWindow } from "./apply.ts";
 import { loreBlock, splitCharacters, splitFactions, splitRegions, splitRelations } from "./lore.ts";
 import { dateLabel, SPAN_LABEL } from "./dates.ts";
 import type { Character, ChatMessage, Difficulty, Relation, Scenario, Span, WorldState } from "./schema.ts";
@@ -140,12 +140,12 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
     orders.trim() ? orders.trim() : "(none: the player gives no orders this span; the government runs on autopilot and events unfold on their own)",
     "",
     `# Size limits for this turn`,
-    `worldNews: ${NEWS_COUNT[span]} items. suggestions: exactly 3.`,
+    `worldNews: ${NEWS_COUNT[span]} items. suggestions: exactly 3. Each stat delta (not treasury) between -${DELTA_LIMIT[span]} and ${DELTA_LIMIT[span]}; poll moves at most ${span === "quarter" ? 8 : 4} points per party.`,
     chronicleRewriteDue(state)
       ? `CHRONICLE REWRITE DUE: set chronicleRewrite to the complete standalone summary of the whole game so far (at most 350 words, using the chronicle above plus this turn) and chronicleAdd to "".`
       : `chronicleAdd: 1 to 3 sentences about this turn. chronicleRewrite: null.`,
     "",
-    "Return the TurnResult JSON now.",
+    "Return the TurnResult JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",
   ].join("\n");
 }
 
@@ -171,7 +171,7 @@ export function chatPrompt(sc: Scenario, state: WorldState, who: Character, hist
     `# The player now says`,
     text.trim(),
     "",
-    "Return the ChatReply JSON now.",
+    "Return the ChatReply JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",
   ].join("\n");
 }
 
@@ -223,7 +223,7 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
     "",
     ...ask,
     "",
-    "Return the AdvisorReply JSON now.",
+    "Return the AdvisorReply JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",
   ].join("\n");
 }
 
@@ -255,7 +255,7 @@ export function diplomacyPrompt(sc: Scenario, state: WorldState, rel: Relation, 
     `# The player now writes`,
     text.trim(),
     "",
-    "Return the DiplomacyReply JSON now.",
+    "Return the DiplomacyReply JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",
   ].join("\n");
 }
 
@@ -267,6 +267,6 @@ export function genesisPrompt(sc: Scenario, country: string, difficulty: Difficu
     `Difficulty: ${difficulty}`,
     `Today's real date: ${dateLabel(today)} (${today}). Use the real situation of the country as of this date. startDate must be within the 120 days up to today (YYYY-MM-DD).`,
     "",
-    "Return the Genesis JSON now.",
+    "Return the Genesis JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",
   ].join("\n");
 }

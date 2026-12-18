@@ -37,7 +37,7 @@ describe("engine", () => {
     for (const k of ["approval", "stability", "economy", "security", "diplomacy"] as const) {
       assert.ok(out.stats[k] >= 0 && out.stats[k] <= 100);
     }
-    assert.equal(out.stats.approval, 70);
+    assert.equal(out.stats.approval, 63); // clamped to the fortnight limit (8)
     assert.ok(out.log.some((e) => e.kind === "system" && e.text.includes("teachers")));
     assert.equal(s.turn, 0);
   });
