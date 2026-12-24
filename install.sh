@@ -4,6 +4,8 @@
 # Env overrides: MANDATE_DIR, MANDATE_REPO, MANDATE_BRANCH, MANDATE_NO_START=1
 set -euo pipefail
 
+# Everything runs inside main, called on the last line, so a download cut short by curl | bash runs nothing.
+main() {
 DIR="${MANDATE_DIR:-$HOME/mandate}"
 REPO="${MANDATE_REPO:-https://github.com/abrunetlemercier-hash/mandate.git}"
 BRANCH="${MANDATE_BRANCH:-main}"
@@ -138,3 +140,6 @@ fi
 
 say "Starting Mandate. Your browser opens on the home page; use the AI engine menu there to install and sign in to Claude or Codex. Press Ctrl+C here to stop the game."
 exec "$START"
+}
+
+main "$@"

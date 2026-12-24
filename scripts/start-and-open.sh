@@ -23,10 +23,15 @@ if answers; then
 fi
 
 # Make node available when it was installed through nvm.
-if ! command -v node >/dev/null 2>&1 && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+node_ok() { command -v node >/dev/null 2>&1 && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; }
+if ! node_ok && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+  set +eu
   # shellcheck disable=SC1091
   . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+  nvm use 22 >/dev/null 2>&1
+  set -eu
 fi
+node_ok || { echo "Mandate needs Node 22 or newer. Run the installer again or get Node from https://nodejs.org"; exit 1; }
 
 cd "$DIR"
 echo "Starting Mandate at $URL (Ctrl+C stops it)."
