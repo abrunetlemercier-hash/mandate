@@ -21,6 +21,8 @@ export interface EngineJob {
   phase: JobPhase;
   message: string;
   loginUrl: string | null;
+  /** The login asked for a pasted code and we can write to its stdin. */
+  awaitingCode: boolean;
   log: string[];
 }
 
@@ -124,28 +126,33 @@ export async function testEngine(
 
 export interface SpawnOpts {
   timeoutMs: number;
+  /** Keep stdin open as a pipe (for `write`) instead of ignoring it. */
+  stdin?: boolean;
   onData: (text: string) => void;
 }
 export interface Spawned {
   exit: Promise<{ code: number | null; error?: string }>;
   kill: () => void;
+  /** Present only when spawned with `stdin: true`. */
+  write?: (text: string) => void;
 }
 /** Starts a process (no shell, stdin ignored). Injected in tests so npm and the real CLIs never run. */
 export type Spawner = (cmd: string, args: string[], opts: SpawnOpts) => Spawned;
 
 export const defaultSpawner: Spawner = (cmd, args, opts) => {
-  const child = spawn(cmd, args, { cwd: llmCwd(), stdio: ["ignore", "pipe", "pipe"], env: process.env });
+  const child = spawn(cmd, args, { cwd: llmCwd(), stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], env: process.env });
   let settle: (r: { code: number | null; error?: string }) => void = () => {};
   const exit = new Promise<{ code: number | null; error?: string }>((r) => (settle = r));
   const timer = setTimeout(() => {
     child.kill("SIGKILL");
     settle({ code: null, error: `timed out after ${Math.round(opts.timeoutMs / 60_000)} min` });
   }, opts.timeoutMs);
-  child.stdout.on("data", (d) => opts.onData(String(d)));
-  child.stderr.on("data", (d) => opts.onData(String(d)));
+  child.stdout!.on("data", (d) => opts.onData(String(d)));
+  child.stderr!.on("data", (d) => opts.onData(String(d)));
   child.on("error", (e) => { clearTimeout(timer); settle({ code: null, error: e.message }); });
   child.on("close", (code) => { clearTimeout(timer); settle({ code }); });
-  return { exit, kill: () => { clearTimeout(timer); child.kill("SIGKILL"); } };
+  child.stdin?.on("error", () => {});
+  return { exit, kill: () => { clearTimeout(timer); child.kill("SIGKILL"); }, write: child.stdin ? (t) => { child.stdin!.write(t); } : undefined };
 };
 
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
@@ -154,10 +161,15 @@ const LOG_LINES = 20;
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 
 export class JobConflictError extends Error {}
+export class NoSignInError extends Error {}
+
+/** A pasted login code: one line, no control characters. */
+export const LoginCodeSchema = z.string().trim().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/, "code must be a single line");
 
 export function makeInstaller(spawner: Spawner, detect: (fresh?: boolean) => Promise<EngineInfo[]>) {
   const jobs = new Map<EngineId, EngineJob>();
   const live = new Set<Spawned>();
+  const logins = new Map<EngineId, Spawned>();
 
   async function run(engine: EngineId, job: EngineJob) {
     const spec = SPECS[engine];
@@ -168,17 +180,20 @@ export function makeInstaller(spawner: Spawner, detect: (fresh?: boolean) => Pro
       const clean = text.replace(ANSI, "").replace(/\r/g, "\n");
       for (const line of clean.split("\n")) if (line.trim()) job.log.push(line.trimEnd().slice(0, 300));
       if (job.log.length > LOG_LINES) job.log.splice(0, job.log.length - LOG_LINES);
+      if (scanUrl && engine === "claude" && /paste.*code/i.test(job.log.join("\n") + "\n" + clean)) job.awaitingCode = true;
       if (scanUrl && !job.loginUrl) {
         urlBuf = (urlBuf + clean).slice(-4000);
         const m = /https:\/\/[^\s"'<>]+/.exec(urlBuf);
         if (m) job.loginUrl = m[0];
       }
     };
-    const fail = (message: string) => { job.phase = "failed"; job.message = message; };
+    const fail = (message: string) => { job.phase = "failed"; job.message = message; job.awaitingCode = false; };
     const exec = (cmd: string, args: string[], timeoutMs: number, scanUrl: boolean) => {
-      const p = spawner(cmd, args, { timeoutMs, onData: (t) => push(t, scanUrl) });
+      const stdin = scanUrl && engine === "claude";
+      const p = spawner(cmd, args, { timeoutMs, stdin, onData: (t) => push(t, scanUrl) });
       live.add(p);
-      return p.exit.finally(() => live.delete(p));
+      if (scanUrl) logins.set(engine, p);
+      return p.exit.finally(() => { live.delete(p); if (logins.get(engine) === p) logins.delete(engine); });
     };
     try {
       let info = (await detect(true)).find((e) => e.id === engine)!;
@@ -208,6 +223,7 @@ export function makeInstaller(spawner: Spawner, detect: (fresh?: boolean) => Pro
       job.phase = "done";
       job.message = `${name} is ready.`;
       job.loginUrl = null;
+      job.awaitingCode = false;
     } catch (e) {
       fail(`Unexpected error: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -217,9 +233,14 @@ export function makeInstaller(spawner: Spawner, detect: (fresh?: boolean) => Pro
     start(engine: EngineId): void {
       const cur = jobs.get(engine);
       if (cur && (cur.phase === "installing" || cur.phase === "signing-in")) throw new JobConflictError(`${engine} is already being set up`);
-      const job: EngineJob = { phase: "installing", message: "Checking…", loginUrl: null, log: [] };
+      const job: EngineJob = { phase: "installing", message: "Checking…", loginUrl: null, awaitingCode: false, log: [] };
       jobs.set(engine, job);
       void run(engine, job);
+    },
+    sendCode(engine: EngineId, code: string): void {
+      const p = logins.get(engine);
+      if (jobs.get(engine)?.phase !== "signing-in" || !p?.write) throw new NoSignInError(`${engine} is not waiting for a sign-in code`);
+      p.write(code + "\n");
     },
     job(engine: EngineId): EngineJob | null {
       const j = jobs.get(engine);

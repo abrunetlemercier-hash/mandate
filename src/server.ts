@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
-import { JobConflictError, defaultSpawner, makeEngineDetector, makeInstaller, testEngine, type Probe, type Spawner, type StatusProbe } from "./engines.ts";
+import { JobConflictError, LoginCodeSchema, NoSignInError, defaultSpawner, makeEngineDetector, makeInstaller, testEngine, type Probe, type Spawner, type StatusProbe } from "./engines.ts";
 import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendDiplomacy, sendMessage } from "./engine.ts";
 import { LLMError } from "./providers/types.ts";
 import type { LLMProvider } from "./providers/types.ts";
@@ -47,6 +47,7 @@ const AdvisorBody = z
   .strict();
 const DiplomacyBody = z.object({ iso2: z.string().regex(/^[A-Z]{2}$/), text: z.string().trim().min(1).max(2000) }).strict();
 const EngineTestBody = z.object({ engine: z.enum(["claude", "codex"]) }).strict();
+const LoginCodeBody = z.object({ engine: z.enum(["claude", "codex"]), code: LoginCodeSchema }).strict();
 const ChatBody = z.object({ characterId: z.string().min(1).max(100), text: z.string().trim().min(1).max(2000) }).strict();
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -110,6 +111,17 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       if (method !== "GET") throw new HttpError(405, "method not allowed");
       const list = await detectEngines(query.get("fresh") === "1");
       return send(res, 200, list.map((e) => ({ ...e, job: installer.job(e.id) })));
+    }
+    if (path === "/api/engines/login-code") {
+      if (method !== "POST") throw new HttpError(405, "method not allowed");
+      const body = parseBody(LoginCodeBody, await readJson(req));
+      try {
+        installer.sendCode(body.engine, body.code);
+      } catch (e) {
+        if (e instanceof NoSignInError) throw new HttpError(409, "no sign-in is waiting for a code");
+        throw e;
+      }
+      return send(res, 200, { ok: true });
     }
     if (path === "/api/engines/install") {
       if (method !== "POST") throw new HttpError(405, "method not allowed");

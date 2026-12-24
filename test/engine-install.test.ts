@@ -14,9 +14,12 @@ function machine(o: { installed?: boolean; signedIn?: boolean; npm?: "ok" | "eac
   const st = { installed: o.installed ?? false, signedIn: o.signedIn ?? false };
   const calls: Call[] = [];
   const kills: string[] = [];
+  const stdinWrites: string[] = [];
+  const stdinFlags: boolean[] = [];
   let releaseLogin: () => void = () => {};
   const spawner: Spawner = (cmd, args, opts) => {
     calls.push({ cmd, args });
+    if (cmd !== "npm") stdinFlags.push(!!opts.stdin);
     let kill = () => {};
     const exit = new Promise<{ code: number | null; error?: string }>((resolve) => {
       kill = () => { kills.push(cmd); resolve({ code: null, error: "killed" }); };
@@ -30,12 +33,12 @@ function machine(o: { installed?: boolean; signedIn?: boolean; npm?: "ok" | "eac
         st.installed = true;
         return resolve({ code: 0 });
       }
-      opts.onData(`Opening browser. If it does not open visit ${o.loginUrl ?? "https://example.test/login?x=1"} to continue\n`);
+      opts.onData(`Opening browser. If it does not open visit ${o.loginUrl ?? "https://example.test/login?x=1"} to continue\nPaste code here if prompted > `);
       releaseLogin = () => { st.signedIn = (o.loginExit ?? 0) === 0; resolve({ code: o.loginExit ?? 0 }); };
     });
-    return { exit, kill };
+    return { exit, kill, write: opts.stdin ? (t: string) => { stdinWrites.push(t); } : undefined };
   };
-  return { st, calls, kills, spawner, finishLogin: () => releaseLogin() };
+  return { st, calls, kills, stdinWrites, stdinFlags, spawner, finishLogin: () => releaseLogin() };
 }
 
 async function boot(m: ReturnType<typeof machine>) {
@@ -182,6 +185,60 @@ describe("POST /api/engines/install", () => {
       await t.until("claude", (x) => x.job?.phase === "signing-in");
       t.killJobs();
       assert.deepEqual(m.kills, ["claude"]);
+    } finally { await t.close(); }
+  });
+
+  it("forwards a pasted code to the Claude login stdin and shows the field only then", async () => {
+    const m = machine({ installed: true });
+    const t = await boot(m);
+    try {
+      await t.call("POST", "/api/engines/install", { engine: "claude" });
+      const e = await t.until("claude", (x) => x.job?.phase === "signing-in" && x.job.awaitingCode);
+      assert.equal(e.job.awaitingCode, true);
+      assert.deepEqual(m.stdinFlags, [true]);
+      const r = await t.call("POST", "/api/engines/login-code", { engine: "claude", code: "  abc-123#xyz  " });
+      assert.equal(r.status, 200);
+      assert.deepEqual(m.stdinWrites, ["abc-123#xyz\n"]);
+      m.finishLogin();
+      await t.until("claude", (x) => x.job?.phase === "done");
+    } finally { await t.close(); }
+  });
+
+  it("does not pipe stdin for codex, so no code field and no code accepted", async () => {
+    const m = machine({ installed: true });
+    const t = await boot(m);
+    try {
+      await t.call("POST", "/api/engines/install", { engine: "codex" });
+      const e = await t.until("codex", (x) => x.job?.phase === "signing-in");
+      assert.equal(e.job.awaitingCode, false);
+      assert.deepEqual(m.stdinFlags, [false]);
+      assert.equal((await t.call("POST", "/api/engines/login-code", { engine: "codex", code: "abc" })).status, 409);
+      m.finishLogin();
+    } finally { await t.close(); }
+  });
+
+  it("rejects a code when no sign-in is running", async () => {
+    const m = machine();
+    const t = await boot(m);
+    try {
+      assert.equal((await t.call("POST", "/api/engines/login-code", { engine: "claude", code: "abc" })).status, 409);
+      assert.deepEqual(m.stdinWrites, []);
+    } finally { await t.close(); }
+  });
+
+  it("rejects invalid codes", async () => {
+    const m = machine({ installed: true });
+    const t = await boot(m);
+    try {
+      await t.call("POST", "/api/engines/install", { engine: "claude" });
+      await t.until("claude", (x) => x.job?.phase === "signing-in");
+      for (const code of ["", "   ", "a\nb", "a\rb", "a\u0000b", "x".repeat(513), 5, null]) {
+        assert.equal((await t.call("POST", "/api/engines/login-code", { engine: "claude", code })).status, 400, JSON.stringify(code));
+      }
+      assert.equal((await t.call("POST", "/api/engines/login-code", { engine: "claude", code: "ok", extra: 1 })).status, 400);
+      assert.equal((await t.call("GET", "/api/engines/login-code")).status, 405);
+      assert.deepEqual(m.stdinWrites, []);
+      m.finishLogin();
     } finally { await t.close(); }
   });
 });

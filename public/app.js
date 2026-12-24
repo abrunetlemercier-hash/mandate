@@ -278,16 +278,32 @@ function engineMenu(settings, engines) {
     const setup = h("button", { type: "button", class: "primary" }, e.installed ? "Sign in" : "Install and sign in");
     const manual = h("details", { class: "manual" }, h("summary", {}, e.installed ? "Manual sign-in" : "Manual install"), engineGuide(e.id, () => renderHome()));
     const needsSetup = !e.installed || e.signedIn === false;
+    const codeIn = h("input", { type: "text", "aria-label": "Sign-in code", maxlength: "512", autocomplete: "off", placeholder: "Code" });
+    const codeBtn = h("button", { type: "button" }, "Submit");
+    codeBtn.addEventListener("click", async () => {
+      const code = codeIn.value.trim();
+      if (!code) return;
+      codeBtn.disabled = true;
+      try { await api("POST", "/api/engines/login-code", { engine: e.id, code }); codeIn.value = ""; codeBtn.textContent = "Sent"; }
+      catch (err) { showError(err.message); }
+      codeBtn.disabled = false;
+    });
+    const codeRow = h("div", { class: "engine-row" }, h("label", {}, "Got a code on the page? Paste it here"), codeIn, codeBtn);
+    let lastSig = "";
     const paintJob = (job) => {
+      const sig = JSON.stringify(job);
+      if (sig === lastSig) return;
+      lastSig = sig;
       const running = !!job && (job.phase === "installing" || job.phase === "signing-in");
       setup.disabled = running;
       jobBox.replaceChildren();
       if (!job || job.phase === "done") return;
       if (job.phase === "failed") manual.open = true;
-      jobBox.append(
+      jobBox.append(...[
         h("div", { class: job.phase === "failed" ? "bad" : "" }, running ? h("span", { class: "spinner", "aria-hidden": "true" }) : null, job.message),
         job.loginUrl ? h("div", {}, h("a", { href: job.loginUrl, target: "_blank", rel: "noopener noreferrer" }, "Browser didn't open? Click here to sign in")) : null,
-        job.phase === "failed" && job.log.length ? h("pre", { class: "job-log" }, job.log.join("\n")) : null);
+        job.phase === "signing-in" && job.awaitingCode ? codeRow : null,
+        job.phase === "failed" && job.log.length ? h("pre", { class: "job-log" }, job.log.join("\n")) : null].filter(Boolean));
     };
     const poll = async () => {
       for (;;) {
@@ -305,7 +321,7 @@ function engineMenu(settings, engines) {
       setup.disabled = true; hideError();
       try { await api("POST", "/api/engines/install", { engine: e.id }); }
       catch (err) { if (!/already being set up/.test(err.message)) { showError(err.message); setup.disabled = false; return; } }
-      paintJob({ phase: "installing", message: "Starting…", loginUrl: null, log: [] });
+      paintJob({ phase: "installing", message: "Starting…", loginUrl: null, awaitingCode: false, log: [] });
       poll();
     });
     const badge = !e.installed ? h("span", { class: "badge missing" }, "Not installed")
