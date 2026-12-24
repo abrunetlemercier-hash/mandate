@@ -2,6 +2,7 @@
   "name": "mandate",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Local LLM grand-strategy sim played through the claude / codex CLIs",
   "scripts": {

@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
+import { makeEngineDetector, testEngine, type Probe } from "./engines.ts";
 import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendDiplomacy, sendMessage } from "./engine.ts";
 import { LLMError } from "./providers/types.ts";
 import type { LLMProvider } from "./providers/types.ts";
@@ -45,6 +46,7 @@ const AdvisorBody = z
   })
   .strict();
 const DiplomacyBody = z.object({ iso2: z.string().regex(/^[A-Z]{2}$/), text: z.string().trim().min(1).max(2000) }).strict();
+const EngineTestBody = z.object({ engine: z.enum(["claude", "codex"]) }).strict();
 const ChatBody = z.object({ characterId: z.string().min(1).max(100), text: z.string().trim().min(1).max(2000) }).strict();
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -85,15 +87,29 @@ export interface ServerOptions {
   provider?: (s: Settings) => LLMProvider;
   /** Test hook: replaces the World Bank / ParlGov fetch. Returns the REAL DATA prompt block ('' for none). */
   realData?: (country: string) => Promise<string>;
+  /** Test hook: replaces `<bin> --version` for the engine check (returns the raw output, or null if not installed). */
+  probe?: Probe;
+  /** Test hook: clock for the 30 s engine-check cache. */
+  now?: () => number;
 }
 
 export function createApp(opts: ServerOptions = {}): { server: Server; store: Store } {
   const store = opts.store ?? new Store();
   const providerFor = opts.provider ?? makeProvider;
   const busy = new Set<string>();
+  const detectEngines = makeEngineDetector(opts.probe, opts.now);
 
-  async function api(req: IncomingMessage, res: ServerResponse, path: string) {
+  async function api(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams) {
     const method = req.method ?? "GET";
+    if (path === "/api/engines") {
+      if (method !== "GET") throw new HttpError(405, "method not allowed");
+      return send(res, 200, await detectEngines(query.get("fresh") === "1"));
+    }
+    if (path === "/api/engines/test") {
+      if (method !== "POST") throw new HttpError(405, "method not allowed");
+      const body = parseBody(EngineTestBody, await readJson(req));
+      return send(res, 200, await testEngine(body.engine, providerFor));
+    }
     if (path === "/api/settings") {
       if (method === "GET") return send(res, 200, await store.getSettings());
       if (method === "PUT") return send(res, 200, await store.putSettings(parseBody(SettingsSchema, await readJson(req))));
@@ -204,7 +220,7 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
         const origin = req.headers.origin;
         if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, "cross-origin request refused");
       }
-      if (url.pathname.startsWith("/api/")) return await api(req, res, url.pathname);
+      if (url.pathname.startsWith("/api/")) return await api(req, res, url.pathname, url.searchParams);
       if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method not allowed");
       return await serveStatic(res, url.pathname);
     } catch (e) {

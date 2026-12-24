@@ -205,14 +205,105 @@ async function route() {
   }
 }
 
+// ---------- AI engine menu ----------
+const GUIDES = {
+  claude: {
+    plan: "Needs a Claude Pro or Max plan.",
+    steps: [
+      ["1. Install", ["npm install -g @anthropic-ai/claude-code", "curl -fsSL https://claude.ai/install.sh | bash"]],
+      ["2. Sign in", ["claude"], "Run it once in a terminal and log in, then type /exit."],
+    ],
+  },
+  codex: {
+    plan: "Needs a ChatGPT Plus or Pro plan.",
+    steps: [
+      ["1. Install", ["npm install -g @openai/codex", "brew install codex"]],
+      ["2. Sign in", ["codex login"]],
+    ],
+  },
+};
+
+function copyBtn(text) {
+  const b = h("button", { type: "button", class: "copy" }, "Copy");
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1500);
+  });
+  return b;
+}
+
+function engineGuide(id, recheck) {
+  const g = GUIDES[id];
+  const again = h("button", { type: "button" }, "Check again");
+  again.addEventListener("click", async () => {
+    again.disabled = true; again.textContent = "Checking…";
+    try { await api("GET", "/api/engines?fresh=1"); } catch (e) { showError(e.message); }
+    recheck();
+  });
+  return h("div", { class: "guide" },
+    h("p", { class: "dim" }, g.plan),
+    g.steps.map(([title, cmds, note]) => h("div", {},
+      h("div", { class: "step" }, title, cmds.length > 1 ? " (either one)" : ""),
+      cmds.map((c) => h("div", { class: "cmd" }, h("code", {}, c), copyBtn(c))),
+      note ? h("p", { class: "dim" }, note) : null)),
+    h("div", { class: "step" }, "3. ", again));
+}
+
+function engineMenu(settings, engines) {
+  const status = h("span", { class: "dim" });
+  const save = async (patch) => {
+    Object.assign(settings, patch);
+    try { await api("PUT", "/api/settings", { engine: settings.engine, claudeModel: settings.claudeModel, codexModel: settings.codexModel }); hideError(); status.textContent = "Saved."; }
+    catch (e) { showError(e.message); status.textContent = ""; }
+  };
+  const cards = [];
+  const mark = () => cards.forEach(([id, el]) => el.classList.toggle("selected", id === settings.engine));
+  const list = engines.length ? engines : [{ id: "claude", label: "Claude (Claude Pro/Max subscription)", installed: false, version: null }, { id: "codex", label: "ChatGPT (Codex CLI, ChatGPT Plus/Pro subscription)", installed: false, version: null }];
+  for (const e of list) {
+    const result = h("span", { class: "dim", role: "status" });
+    const test = h("button", { type: "button" }, "Test connection");
+    test.addEventListener("click", async () => {
+      test.disabled = true; result.className = "dim"; result.textContent = "Testing (up to a minute)…";
+      try {
+        const r = await api("POST", "/api/engines/test", { engine: e.id });
+        result.className = r.ok ? "ok" : "bad";
+        result.textContent = r.ok ? `Works (${r.secs}s).` : r.error;
+      } catch (err) { result.className = "bad"; result.textContent = err.message; }
+      test.disabled = false;
+    });
+    const model = e.id === "claude"
+      ? h("select", { "aria-label": "Claude model", onchange: (ev) => save({ claudeModel: ev.target.value }) }, ["sonnet", "opus", "haiku"].map((d) => h("option", { value: d, selected: d === settings.claudeModel }, d)))
+      : h("input", { type: "text", "aria-label": "Codex model", value: settings.codexModel || "", placeholder: "blank = CLI default", onchange: (ev) => save({ codexModel: ev.target.value.trim() }) });
+    const card = h("div", { class: "engine", role: "radio", tabindex: "0", "aria-checked": "false" },
+      h("div", { class: "engine-head" },
+        h("b", {}, e.label),
+        h("span", { class: "badge " + (e.installed ? "ready" : "missing") }, e.installed ? `Ready${e.version ? " v" + e.version : ""}` : "Not installed")),
+      h("div", { class: "engine-row" }, h("label", {}, "Model"), model),
+      h("div", { class: "engine-row" }, test, result),
+      e.installed ? null : engineGuide(e.id, () => renderHome()));
+    const choose = () => { if (settings.engine !== e.id) { save({ engine: e.id }); mark(); card.setAttribute("aria-checked", "true"); cards.forEach(([i, c]) => c.setAttribute("aria-checked", String(i === e.id))); } };
+    card.addEventListener("click", (ev) => { if (!ev.target.closest("button, input, select, a, code")) choose(); });
+    card.addEventListener("keydown", (ev) => { if ((ev.key === "Enter" || ev.key === " ") && ev.target === card) { ev.preventDefault(); choose(); } });
+    model.addEventListener("focus", choose);
+    card.setAttribute("aria-checked", String(e.id === settings.engine));
+    cards.push([e.id, card]);
+  }
+  mark();
+  return h("section", { class: "card", id: "engine-menu" }, h("h2", {}, "AI engine"),
+    h("p", { class: "dim" }, "Mandate plays every turn through one of these tools, using your own subscription. Click a card to choose it."),
+    h("div", { role: "radiogroup", "aria-label": "AI engine", class: "engines" }, cards.map(([, c]) => c)), status);
+}
+
 // ---------- home ----------
 async function renderHome() {
   $("topinfo").replaceChildren();
   $("ticker").hidden = true; S.tickSig = null;
   const app = $("app");
   app.replaceChildren(h("p", { class: "dim" }, "Loading…"));
-  let saves = [], settings = null;
-  try { [saves, settings] = await Promise.all([api("GET", "/api/saves"), api("GET", "/api/settings")]); }
+  let saves = [], settings = null, engines = [];
+  try {
+    [saves, settings, engines] = await Promise.all([api("GET", "/api/saves"), api("GET", "/api/settings"), api("GET", "/api/engines").catch(() => [])]);
+  }
   catch (e) { showError(e.message); app.replaceChildren(); return; }
 
   const tbody = h("tbody");
@@ -247,25 +338,21 @@ async function renderHome() {
     h("p", { class: "dim" }, "Generating a world takes up to a minute or so."),
     h("button", { class: "primary", type: "submit" }, "Begin mandate"));
 
-  const eng = h("select", {}, ["claude", "codex"].map((d) => h("option", { value: d, selected: d === settings.engine }, d)));
-  const cm = h("select", {}, ["sonnet", "opus", "haiku"].map((d) => h("option", { value: d, selected: d === settings.claudeModel }, d)));
-  const xm = h("input", { type: "text", value: settings.codexModel || "", placeholder: "blank = CLI default" });
-  const setForm = h("form", { class: "card", onsubmit: async (ev) => {
-    ev.preventDefault();
-    try {
-      await api("PUT", "/api/settings", { engine: eng.value, claudeModel: cm.value, codexModel: xm.value.trim() });
-      hideError(); status.textContent = "Saved.";
-    } catch (e) { showError(e.message); status.textContent = ""; }
-  } }, h("h2", {}, "Settings"),
-    h("label", {}, "Engine"), eng,
-    h("label", {}, "Claude model"), cm,
-    h("label", {}, "Codex model"), xm,
-    h("p", {}, h("button", { type: "submit" }, "Save settings"), " "));
-  const status = h("span", { class: "dim" }); setForm.lastChild.append(status);
+  const menu = engineMenu(settings, engines);
+  const picked = engines.find((e) => e.id === settings.engine);
+  const anyReady = engines.some((e) => e.installed);
+  const notice = !engines.length ? null
+    : !anyReady ? h("section", { class: "card engine-warn" }, h("h2", {}, "Set up an AI engine to play"),
+        h("p", {}, "Mandate needs one of two command-line tools, signed in to your subscription. Pick one and follow the steps."),
+        h("div", { class: "engine-guides" }, engines.map((e) => engineGuide(e.id, () => renderHome()))))
+    : picked && !picked.installed ? h("div", { class: "engine-note" },
+        `The selected engine (${picked.label}) is not installed. Open the AI engine menu below to install it or pick the other one. `,
+        h("a", { href: "#engine-menu", onclick: (ev) => { ev.preventDefault(); menu.scrollIntoView({ behavior: REDUCED() ? "auto" : "smooth" }); } }, "Go to AI engine"))
+    : null;
 
   app.replaceChildren(h("div", { class: "home" },
     h("div", { class: "hero" }, h("h1", {}, "Mandate"), h("p", { class: "dim" }, "Lead a nation from the start of a fresh mandate. You choose how much time each turn covers.")),
-    savesCard, newForm, setForm));
+    notice, savesCard, newForm, menu));
 }
 
 // ---------- world data and projection ----------

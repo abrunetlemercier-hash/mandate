@@ -5,16 +5,23 @@ and every turn is played by an LLM: it writes what happens, moves the stats, pla
 and voices a scheming cast of ministers, generals, rivals and journalists you can message at any time.
 Original game, no hosted service, no API keys.
 
-## Run it
+## Quick start
 
-```
-npm install
-npm start
-```
+You need **Node 22+** and **one** of these subscriptions: Claude Pro/Max, or ChatGPT Plus/Pro. No API keys.
 
-Then open <http://127.0.0.1:4317>. The server binds to loopback only. `PORT=4400 npm start` changes the port.
+1. **Install Node** from <https://nodejs.org> (version 22 or newer).
+2. **Install one AI CLI and sign in to it.**
+   - Claude: `npm install -g @anthropic-ai/claude-code` (or `curl -fsSL https://claude.ai/install.sh | bash`), then run `claude` once, log in, and type `/exit`.
+   - ChatGPT: `npm install -g @openai/codex` (or `brew install codex`), then run `codex login`.
+3. **Get and start the game.**
+   ```
+   git clone https://github.com/abrunetlemercier-hash/mandate && cd mandate && npm install && npm start
+   ```
+   Open <http://127.0.0.1:4317>.
 
-Requirements: Node 22+ (developed on 25), and at least one of the CLIs below, already logged in.
+Pick your engine in the **AI engine** menu on the home screen: each engine shows whether it is ready, has a
+**Test connection** button, and shows the install steps if it is missing. The server binds to loopback only;
+`PORT=4400 npm start` changes the port.
 
 ## How it talks to the LLM
 
@@ -25,7 +32,7 @@ object that is validated against a schema before anything is saved:
 - **Claude** (default): `claude -p` on your Claude subscription (models: sonnet, opus, haiku).
 - **Codex**: `codex exec` on your ChatGPT subscription (CLI default model, or type a model name).
 
-Set the binary path with `CLAUDE_BIN` / `CODEX_BIN` if they are not on your `PATH`.
+Set the binary path with `CLAUDE_BIN` / `CODEX_BIN` if they are not on your `PATH`. `GET /api/engines` reports which CLIs are installed (cached 30 s); `POST /api/engines/test` makes one tiny real call.
 
 **Subscription usage limits still apply.** There is no per-turn bill, but every new game, turn and chat
 message is a real request against your plan's allowance (a turn takes roughly 20 to 60 seconds; a new game
@@ -70,7 +77,7 @@ limit the turn fails with an error and your save is unchanged.
 
 ## Settings and saves
 
-Settings (engine, Claude model, Codex model) are edited in the UI and stored in `data/settings.json`.
+Settings (engine, Claude model, Codex model) are edited in the AI engine menu and stored in `data/settings.json`.
 Saves are plain JSON, one file per game, in `data/saves/<uuid>.json`, written atomically after every turn
 and message. A failed or malformed LLM answer never changes a save. `data/` is gitignored; delete a game in
 the UI or remove its file.
@@ -94,3 +101,8 @@ npm run typecheck # tsc --noEmit
 
 Design: `specs/001-mandate/`, `specs/002-advisor-map/`, `specs/003-world-stage/`, `specs/004-speed-memory/` (spec, plan, tasks). The scenario brief (the game master's rules) is
 `scenarios/nation-today.json`.
+
+## License
+
+[MIT](LICENSE). The vendored world-map data and `topojson-client` in `public/vendor/` keep their own ISC
+licences (see the files there).
