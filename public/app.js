@@ -258,7 +258,7 @@ function engineMenu(settings, engines) {
   };
   const cards = [];
   const mark = () => cards.forEach(([id, el]) => el.classList.toggle("selected", id === settings.engine));
-  const list = engines.length ? engines : [{ id: "claude", label: "Claude (Claude Pro/Max subscription)", installed: false, version: null }, { id: "codex", label: "ChatGPT (Codex CLI, ChatGPT Plus/Pro subscription)", installed: false, version: null }];
+  const list = engines.length ? engines : [{ id: "claude", label: "Claude (Claude Pro/Max subscription)", installed: false, version: null, signedIn: null, job: null }, { id: "codex", label: "ChatGPT (Codex CLI, ChatGPT Plus/Pro subscription)", installed: false, version: null, signedIn: null, job: null }];
   for (const e of list) {
     const result = h("span", { class: "dim", role: "status" });
     const test = h("button", { type: "button" }, "Test connection");
@@ -274,13 +274,51 @@ function engineMenu(settings, engines) {
     const model = e.id === "claude"
       ? h("select", { "aria-label": "Claude model", onchange: (ev) => save({ claudeModel: ev.target.value }) }, ["sonnet", "opus", "haiku"].map((d) => h("option", { value: d, selected: d === settings.claudeModel }, d)))
       : h("input", { type: "text", "aria-label": "Codex model", value: settings.codexModel || "", placeholder: "blank = CLI default", onchange: (ev) => save({ codexModel: ev.target.value.trim() }) });
+    const jobBox = h("div", { class: "engine-job", role: "status", "aria-live": "polite" });
+    const setup = h("button", { type: "button", class: "primary" }, e.installed ? "Sign in" : "Install and sign in");
+    const manual = h("details", { class: "manual" }, h("summary", {}, e.installed ? "Manual sign-in" : "Manual install"), engineGuide(e.id, () => renderHome()));
+    const needsSetup = !e.installed || e.signedIn === false;
+    const paintJob = (job) => {
+      const running = !!job && (job.phase === "installing" || job.phase === "signing-in");
+      setup.disabled = running;
+      jobBox.replaceChildren();
+      if (!job || job.phase === "done") return;
+      if (job.phase === "failed") manual.open = true;
+      jobBox.append(
+        h("div", { class: job.phase === "failed" ? "bad" : "" }, running ? h("span", { class: "spinner", "aria-hidden": "true" }) : null, job.message),
+        job.loginUrl ? h("div", {}, h("a", { href: job.loginUrl, target: "_blank", rel: "noopener noreferrer" }, "Browser didn't open? Click here to sign in")) : null,
+        job.phase === "failed" && job.log.length ? h("pre", { class: "job-log" }, job.log.join("\n")) : null);
+    };
+    const poll = async () => {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 3000));
+        if (!card.isConnected) return;
+        let cur = null;
+        try { cur = (await api("GET", "/api/engines?fresh=1")).find((x) => x.id === e.id); } catch { /* keep polling */ }
+        if (!cur) continue;
+        paintJob(cur.job);
+        if (!cur.job || cur.job.phase === "done") { renderHome(); return; }
+        if (cur.job.phase === "failed") return;
+      }
+    };
+    setup.addEventListener("click", async () => {
+      setup.disabled = true; hideError();
+      try { await api("POST", "/api/engines/install", { engine: e.id }); }
+      catch (err) { if (!/already being set up/.test(err.message)) { showError(err.message); setup.disabled = false; return; } }
+      paintJob({ phase: "installing", message: "Starting…", loginUrl: null, log: [] });
+      poll();
+    });
+    const badge = !e.installed ? h("span", { class: "badge missing" }, "Not installed")
+      : e.signedIn === false ? h("span", { class: "badge missing" }, "Not signed in")
+      : h("span", { class: "badge ready" }, `Ready${e.version ? " v" + e.version : ""}`);
     const card = h("div", { class: "engine", role: "radio", tabindex: "0", "aria-checked": "false" },
-      h("div", { class: "engine-head" },
-        h("b", {}, e.label),
-        h("span", { class: "badge " + (e.installed ? "ready" : "missing") }, e.installed ? `Ready${e.version ? " v" + e.version : ""}` : "Not installed")),
+      h("div", { class: "engine-head" }, h("b", {}, e.label), badge),
       h("div", { class: "engine-row" }, h("label", {}, "Model"), model),
       h("div", { class: "engine-row" }, test, result),
-      e.installed ? null : engineGuide(e.id, () => renderHome()));
+      needsSetup ? h("div", { class: "engine-row" }, setup) : null,
+      jobBox,
+      needsSetup ? manual : null);
+    if (e.job) { paintJob(e.job); if (e.job.phase === "installing" || e.job.phase === "signing-in") queueMicrotask(poll); }
     const choose = () => { if (settings.engine !== e.id) { save({ engine: e.id }); mark(); card.setAttribute("aria-checked", "true"); cards.forEach(([i, c]) => c.setAttribute("aria-checked", String(i === e.id))); } };
     card.addEventListener("click", (ev) => { if (!ev.target.closest("button, input, select, a, code")) choose(); });
     card.addEventListener("keydown", (ev) => { if ((ev.key === "Enter" || ev.key === " ") && ev.target === card) { ev.preventDefault(); choose(); } });
@@ -343,10 +381,13 @@ async function renderHome() {
   const anyReady = engines.some((e) => e.installed);
   const notice = !engines.length ? null
     : !anyReady ? h("section", { class: "card engine-warn" }, h("h2", {}, "Set up an AI engine to play"),
-        h("p", {}, "Mandate needs one of two command-line tools, signed in to your subscription. Pick one and follow the steps."),
+        h("p", {}, "Mandate needs one of two command-line tools, signed in to your subscription. Use the Install and sign in button in the AI engine menu below, or follow the manual steps."),
         h("div", { class: "engine-guides" }, engines.map((e) => engineGuide(e.id, () => renderHome()))))
+    : picked && picked.installed && picked.signedIn === false ? h("div", { class: "engine-note" },
+        `The selected engine, ${picked.label.split(" (")[0]}, is not signed in. Open the AI engine menu below and click Sign in. `,
+        h("a", { href: "#engine-menu", onclick: (ev) => { ev.preventDefault(); menu.scrollIntoView({ behavior: REDUCED() ? "auto" : "smooth" }); } }, "Go to AI engine"))
     : picked && !picked.installed ? h("div", { class: "engine-note" },
-        `The selected engine, ${picked.label.split(" (")[0]}, is not installed. Open the AI engine menu below to install it or pick the other one. `,
+        `The selected engine, ${picked.label.split(" (")[0]}, is not installed. Open the AI engine menu below and click Install and sign in, or pick the other one. `,
         h("a", { href: "#engine-menu", onclick: (ev) => { ev.preventDefault(); menu.scrollIntoView({ behavior: REDUCED() ? "auto" : "smooth" }); } }, "Go to AI engine"))
     : null;
 

@@ -1,5 +1,6 @@
+import { spawn } from "node:child_process";
 import { z } from "zod";
-import { runCli } from "./providers/exec.ts";
+import { llmCwd, runCli } from "./providers/exec.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import type { Settings } from "./schema.ts";
 
@@ -10,7 +11,24 @@ export interface EngineInfo {
   label: string;
   installed: boolean;
   version: string | null;
+  /** null when not installed, or when the status call failed or timed out. */
+  signedIn: boolean | null;
+  job: EngineJob | null;
 }
+
+export type JobPhase = "installing" | "signing-in" | "done" | "failed";
+export interface EngineJob {
+  phase: JobPhase;
+  message: string;
+  loginUrl: string | null;
+  log: string[];
+}
+
+/** Everything the installer may run. Fixed here; nothing from a request ever reaches a command line. */
+const SPECS: Record<EngineId, { pkg: string; login: string[]; status: string[] }> = {
+  claude: { pkg: "@anthropic-ai/claude-code", login: ["auth", "login", "--claudeai"], status: ["auth", "status", "--json"] },
+  codex: { pkg: "@openai/codex", login: ["login"], status: ["login", "status"] },
+};
 
 export const ENGINES: { id: EngineId; label: string; bin: () => string }[] = [
   { id: "claude", label: "Claude (Claude Pro/Max subscription)", bin: () => process.env.CLAUDE_BIN || "claude" },
@@ -37,14 +55,29 @@ function versionOf(raw: string): string | null {
   return /\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/.exec(raw)?.[0] ?? null;
 }
 
-export function makeEngineDetector(probe: Probe = defaultProbe, now: () => number = Date.now) {
+/** Runs the engine's sign-in status command. true/false when it answered, null when it could not run or timed out. */
+export type StatusProbe = (engine: EngineId, bin: string) => Promise<boolean | null>;
+
+export const defaultStatusProbe: StatusProbe = async (engine, bin) => {
+  try {
+    const r = await runCli(bin, SPECS[engine].status, "", PROBE_TIMEOUT_MS);
+    if (engine === "codex") return r.code === 0 && /Logged in/i.test(r.stdout + r.stderr);
+    const j = JSON.parse(r.stdout) as { loggedIn?: unknown };
+    return typeof j.loggedIn === "boolean" ? j.loggedIn : null;
+  } catch {
+    return null;
+  }
+};
+
+export function makeEngineDetector(probe: Probe = defaultProbe, now: () => number = Date.now, statusProbe: StatusProbe = defaultStatusProbe) {
   let cache: { at: number; value: EngineInfo[] } | null = null;
   return async function detect(fresh = false): Promise<EngineInfo[]> {
     if (!fresh && cache && now() - cache.at < CACHE_MS) return cache.value;
     const value = await Promise.all(
       ENGINES.map(async (e): Promise<EngineInfo> => {
         const raw = await probe(e.bin());
-        return { id: e.id, label: e.label, installed: raw !== null, version: raw === null ? null : versionOf(raw) };
+        const signedIn = raw === null ? null : await statusProbe(e.id, e.bin());
+        return { id: e.id, label: e.label, installed: raw !== null, version: raw === null ? null : versionOf(raw), signedIn, job: null };
       }),
     );
     cache = { at: now(), value };
@@ -85,4 +118,116 @@ export async function testEngine(
   } catch (e) {
     return { ok: false, error: hintFor(engine, e instanceof Error ? e.message : String(e)) };
   }
+}
+
+// ---------- one-click install and sign-in ----------
+
+export interface SpawnOpts {
+  timeoutMs: number;
+  onData: (text: string) => void;
+}
+export interface Spawned {
+  exit: Promise<{ code: number | null; error?: string }>;
+  kill: () => void;
+}
+/** Starts a process (no shell, stdin ignored). Injected in tests so npm and the real CLIs never run. */
+export type Spawner = (cmd: string, args: string[], opts: SpawnOpts) => Spawned;
+
+export const defaultSpawner: Spawner = (cmd, args, opts) => {
+  const child = spawn(cmd, args, { cwd: llmCwd(), stdio: ["ignore", "pipe", "pipe"], env: process.env });
+  let settle: (r: { code: number | null; error?: string }) => void = () => {};
+  const exit = new Promise<{ code: number | null; error?: string }>((r) => (settle = r));
+  const timer = setTimeout(() => {
+    child.kill("SIGKILL");
+    settle({ code: null, error: `timed out after ${Math.round(opts.timeoutMs / 60_000)} min` });
+  }, opts.timeoutMs);
+  child.stdout.on("data", (d) => opts.onData(String(d)));
+  child.stderr.on("data", (d) => opts.onData(String(d)));
+  child.on("error", (e) => { clearTimeout(timer); settle({ code: null, error: e.message }); });
+  child.on("close", (code) => { clearTimeout(timer); settle({ code }); });
+  return { exit, kill: () => { clearTimeout(timer); child.kill("SIGKILL"); } };
+};
+
+const INSTALL_TIMEOUT_MS = 5 * 60_000;
+const LOGIN_TIMEOUT_MS = 10 * 60_000;
+const LOG_LINES = 20;
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
+
+export class JobConflictError extends Error {}
+
+export function makeInstaller(spawner: Spawner, detect: (fresh?: boolean) => Promise<EngineInfo[]>) {
+  const jobs = new Map<EngineId, EngineJob>();
+  const live = new Set<Spawned>();
+
+  async function run(engine: EngineId, job: EngineJob) {
+    const spec = SPECS[engine];
+    const bin = ENGINES.find((e) => e.id === engine)!.bin();
+    const name = engine === "claude" ? "Claude" : "Codex";
+    let urlBuf = "";
+    const push = (text: string, scanUrl: boolean) => {
+      const clean = text.replace(ANSI, "").replace(/\r/g, "\n");
+      for (const line of clean.split("\n")) if (line.trim()) job.log.push(line.trimEnd().slice(0, 300));
+      if (job.log.length > LOG_LINES) job.log.splice(0, job.log.length - LOG_LINES);
+      if (scanUrl && !job.loginUrl) {
+        urlBuf = (urlBuf + clean).slice(-4000);
+        const m = /https:\/\/[^\s"'<>]+/.exec(urlBuf);
+        if (m) job.loginUrl = m[0];
+      }
+    };
+    const fail = (message: string) => { job.phase = "failed"; job.message = message; };
+    const exec = (cmd: string, args: string[], timeoutMs: number, scanUrl: boolean) => {
+      const p = spawner(cmd, args, { timeoutMs, onData: (t) => push(t, scanUrl) });
+      live.add(p);
+      return p.exit.finally(() => live.delete(p));
+    };
+    try {
+      let info = (await detect(true)).find((e) => e.id === engine)!;
+      if (!info.installed) {
+        job.phase = "installing";
+        job.message = `Installing ${name} with npm (this can take a minute)…`;
+        const r = await exec("npm", ["install", "-g", spec.pkg], INSTALL_TIMEOUT_MS, false);
+        if (r.error && /ENOENT/.test(r.error)) return fail("npm was not found. Install Node from https://nodejs.org, then try again, or use the manual steps.");
+        if (r.error) return fail(`The install failed: ${r.error}.`);
+        if (r.code !== 0) {
+          const out = job.log.join("\n");
+          return fail(/EACCES|EPERM|permission denied/i.test(out)
+            ? "Your system blocks global npm installs. Run the command in a terminal with sudo, or install Node with Homebrew/nvm."
+            : "The install failed. See the output below, or use the manual steps.");
+        }
+        info = (await detect(true)).find((e) => e.id === engine)!;
+        if (!info.installed) return fail(`${name} was installed but is not on your PATH. Open a new terminal or use the manual steps.`);
+      }
+      if (info.signedIn !== true) {
+        job.phase = "signing-in";
+        job.message = "Finish signing in in your browser. A window should open.";
+        const r = await exec(bin, spec.login, LOGIN_TIMEOUT_MS, true);
+        if (r.error) return fail(`Sign-in did not finish: ${r.error}.`);
+        info = (await detect(true)).find((e) => e.id === engine)!;
+        if (r.code !== 0 || info.signedIn === false) return fail("Sign-in did not finish. Click Sign in to try again, or use the manual steps.");
+      }
+      job.phase = "done";
+      job.message = `${name} is ready.`;
+      job.loginUrl = null;
+    } catch (e) {
+      fail(`Unexpected error: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  return {
+    start(engine: EngineId): void {
+      const cur = jobs.get(engine);
+      if (cur && (cur.phase === "installing" || cur.phase === "signing-in")) throw new JobConflictError(`${engine} is already being set up`);
+      const job: EngineJob = { phase: "installing", message: "Checking…", loginUrl: null, log: [] };
+      jobs.set(engine, job);
+      void run(engine, job);
+    },
+    job(engine: EngineId): EngineJob | null {
+      const j = jobs.get(engine);
+      return j ? { ...j, log: [...j.log] } : null;
+    },
+    killAll(): void {
+      for (const p of live) p.kill();
+      live.clear();
+    },
+  };
 }

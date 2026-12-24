@@ -10,7 +10,10 @@ Original game, no hosted service, no API keys.
 You need **Node 22+** and **one** of these subscriptions: Claude Pro/Max, or ChatGPT Plus/Pro. No API keys.
 
 1. **Install Node** from <https://nodejs.org> (version 22 or newer).
-2. **Install one AI CLI and sign in to it.**
+2. **Install one AI CLI and sign in to it.** The easy way: start the game (step 3), open the **AI engine** menu on
+   the home screen and click **Install and sign in** (or **Sign in** if the tool is already installed). It runs
+   the install, opens your browser to log in, and shows a fallback link if the browser does not open. The manual
+   commands below still work if you prefer, or if your system blocks global npm installs.
    - Claude: `npm install -g @anthropic-ai/claude-code` (or `curl -fsSL https://claude.ai/install.sh | bash`), then run `claude` once, log in, and type `/exit`.
    - ChatGPT: `npm install -g @openai/codex` (or `brew install codex`), then run `codex login`.
 3. **Get and start the game.**

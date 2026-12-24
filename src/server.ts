@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
-import { makeEngineDetector, testEngine, type Probe } from "./engines.ts";
+import { JobConflictError, defaultSpawner, makeEngineDetector, makeInstaller, testEngine, type Probe, type Spawner, type StatusProbe } from "./engines.ts";
 import { GameError, askAdvisor, loadScenario, newGame, playTurn, sendDiplomacy, sendMessage } from "./engine.ts";
 import { LLMError } from "./providers/types.ts";
 import type { LLMProvider } from "./providers/types.ts";
@@ -89,21 +89,38 @@ export interface ServerOptions {
   realData?: (country: string) => Promise<string>;
   /** Test hook: replaces `<bin> --version` for the engine check (returns the raw output, or null if not installed). */
   probe?: Probe;
+  /** Test hook: replaces the sign-in status command (true/false, or null when it could not run). */
+  statusProbe?: StatusProbe;
+  /** Test hook: replaces the process spawner used by the one-click install and sign-in. */
+  spawner?: Spawner;
   /** Test hook: clock for the 30 s engine-check cache. */
   now?: () => number;
 }
 
-export function createApp(opts: ServerOptions = {}): { server: Server; store: Store } {
+export function createApp(opts: ServerOptions = {}): { server: Server; store: Store; killJobs: () => void } {
   const store = opts.store ?? new Store();
   const providerFor = opts.provider ?? makeProvider;
   const busy = new Set<string>();
-  const detectEngines = makeEngineDetector(opts.probe, opts.now);
+  const detectEngines = makeEngineDetector(opts.probe, opts.now, opts.statusProbe);
+  const installer = makeInstaller(opts.spawner ?? defaultSpawner, detectEngines);
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams) {
     const method = req.method ?? "GET";
     if (path === "/api/engines") {
       if (method !== "GET") throw new HttpError(405, "method not allowed");
-      return send(res, 200, await detectEngines(query.get("fresh") === "1"));
+      const list = await detectEngines(query.get("fresh") === "1");
+      return send(res, 200, list.map((e) => ({ ...e, job: installer.job(e.id) })));
+    }
+    if (path === "/api/engines/install") {
+      if (method !== "POST") throw new HttpError(405, "method not allowed");
+      const body = parseBody(EngineTestBody, await readJson(req));
+      try {
+        installer.start(body.engine);
+      } catch (e) {
+        if (e instanceof JobConflictError) throw new HttpError(409, "this engine is already being set up");
+        throw e;
+      }
+      return send(res, 200, { ok: true });
     }
     if (path === "/api/engines/test") {
       if (method !== "POST") throw new HttpError(405, "method not allowed");
@@ -229,7 +246,8 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
       else res.end();
     }
   });
-  return { server, store };
+  server.on("close", () => installer.killAll());
+  return { server, store, killJobs: () => installer.killAll() };
 }
 
 function describe(e: unknown): { status: number; message: string } {
@@ -245,7 +263,8 @@ function describe(e: unknown): { status: number; message: string } {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const port = Number(process.env.PORT) || 4317;
-  const { server, store } = createApp();
+  const { server, store, killJobs } = createApp();
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { killJobs(); process.exit(0); });
   await store.init();
   server.requestTimeout = 0; // LLM calls are slow; the providers enforce their own timeouts
   server.listen(port, HOST, () => console.log(`Mandate listening on http://${HOST}:${port}`));

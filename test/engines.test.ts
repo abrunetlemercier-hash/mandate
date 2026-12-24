@@ -10,9 +10,9 @@ import type { Settings } from "../src/schema.ts";
 import { Store } from "../src/store.ts";
 import { createApp } from "../src/server.ts";
 
-async function boot(opts: { probe?: (bin: string) => Promise<string | null>; provider?: (s: Settings) => LLMProvider; now?: () => number } = {}) {
+async function boot(opts: { probe?: (bin: string) => Promise<string | null>; statusProbe?: (engine: string, bin: string) => Promise<boolean | null>; provider?: (s: Settings) => LLMProvider; now?: () => number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "mandate-engines-"));
-  const { server, store } = createApp({ store: new Store(dir), ...opts });
+  const { server, store } = createApp({ store: new Store(dir), statusProbe: async () => true, ...opts });
   await store.init();
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
@@ -41,9 +41,17 @@ describe("GET /api/engines", () => {
       const r = await t.call("GET", "/api/engines");
       assert.equal(r.status, 200);
       assert.deepEqual(r.json, [
-        { id: "claude", label: "Claude (Claude Pro/Max subscription)", installed: true, version: "2.1.4" },
-        { id: "codex", label: "ChatGPT (Codex CLI, ChatGPT Plus/Pro subscription)", installed: false, version: null },
+        { id: "claude", label: "Claude (Claude Pro/Max subscription)", installed: true, version: "2.1.4", signedIn: true, job: null },
+        { id: "codex", label: "ChatGPT (Codex CLI, ChatGPT Plus/Pro subscription)", installed: false, version: null, signedIn: null, job: null },
       ]);
+    } finally { await t.close(); }
+  });
+
+  it("reports signedIn false, and null when the status call fails", async () => {
+    const t = await boot({ probe: async () => "1.0.0", statusProbe: async (engine) => (engine === "claude" ? false : null) });
+    try {
+      const r = await t.call("GET", "/api/engines");
+      assert.deepEqual(r.json.map((e: any) => e.signedIn), [false, null]);
     } finally { await t.close(); }
   });
 
