@@ -286,8 +286,8 @@ textarea.orders.flash { animation: ordflash 1.5s ease-out; }
 .engine-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .engine-row label { margin: 0; }
 .badge { font-family: var(--mono); font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); }
-.badge.ready { color: var(--green); border-color: var(--green); }
-.badge.missing { color: var(--red); border-color: var(--red); }
+.badge.ready { background: transparent; color: var(--green); border-color: var(--green); }
+.badge.missing { background: transparent; color: var(--red); border-color: var(--red); }
 .ok { color: var(--green); }
 .bad { color: var(--red); }
 .guide { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); cursor: default; }

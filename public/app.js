@@ -346,7 +346,7 @@ async function renderHome() {
         h("p", {}, "Mandate needs one of two command-line tools, signed in to your subscription. Pick one and follow the steps."),
         h("div", { class: "engine-guides" }, engines.map((e) => engineGuide(e.id, () => renderHome()))))
     : picked && !picked.installed ? h("div", { class: "engine-note" },
-        `The selected engine (${picked.label}) is not installed. Open the AI engine menu below to install it or pick the other one. `,
+        `The selected engine, ${picked.label.split(" (")[0]}, is not installed. Open the AI engine menu below to install it or pick the other one. `,
         h("a", { href: "#engine-menu", onclick: (ev) => { ev.preventDefault(); menu.scrollIntoView({ behavior: REDUCED() ? "auto" : "smooth" }); } }, "Go to AI engine"))
     : null;
 
