@@ -23,6 +23,9 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node
 `;
 
 describe("resolveCommand (Windows)", () => {
+  it("runs a path to a .js/.mjs script with the Node runtime", () => {
+    assert.deepEqual(resolveCommand("C:\\t\\fake.mjs", ["-p"], deps({})), { cmd: "C:\\App\\Mandate.exe", args: ["C:\\t\\fake.mjs", "-p"] });
+  });
   it("leaves other platforms alone", () => {
     assert.deepEqual(resolveCommand("claude", ["-p"], deps({}, { platform: "darwin" })), { cmd: "claude", args: ["-p"] });
   });

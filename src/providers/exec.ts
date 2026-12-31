@@ -38,6 +38,10 @@ const PACKAGE_OF: Record<string, string> = { claude: "@anthropic-ai/claude-code"
 export function resolveCommand(bin: string, args: string[], deps: ResolveDeps): { cmd: string; args: string[] } {
   if (deps.platform !== "win32") return { cmd: bin, args };
   const p = win32;
+  if (/\.[cm]?js$/i.test(bin)) {
+    if (!deps.node) throw new Error(`${bin} is a Node script and no Node runtime is configured`);
+    return { cmd: deps.node, args: [bin, ...args] };
+  }
   const hasExt = /\.(exe|com|cmd|bat)$/i.test(bin);
   const dirs = /[\\/:]/.test(bin) ? [""] : deps.pathVar.split(";").map((d) => d.trim().replace(/^"|"$/g, "")).filter(Boolean);
   const names = hasExt ? [bin] : [`${bin}.exe`, `${bin}.cmd`];
@@ -86,7 +90,7 @@ function realDeps(): ResolveDeps {
     pathVar: process.env.PATH ?? process.env.Path ?? "",
     exists: (f) => existsSync(f),
     read: (f) => { try { return readFileSync(f, "utf8"); } catch { return null; } },
-    node: process.env.MANDATE_NODE || undefined,
+    node: process.env.MANDATE_NODE || process.execPath,
   };
 }
 
