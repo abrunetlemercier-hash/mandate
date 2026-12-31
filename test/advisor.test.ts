@@ -44,7 +44,7 @@ describe("advisor", () => {
 
   it("prompt stays bounded: last 5 entries, long answers truncated, no log or chats", () => {
     const big = "x".repeat(50_000);
-    const log = Array.from({ length: 30 }, (_, i) => ({ question: `question-${i}`, answer: big, turn: 0, date: "2026-03-01", kind: "question" as const, proposedOrders: null }));
+    const log = Array.from({ length: 30 }, (_, i) => ({ question: `question-${i}`, answer: big, turn: 0, date: "2026-03-01", kind: "question" as const, proposedOrders: null, conversation: `c${i}` }));
     const s = makeState({ advisorLog: log, chats: { c1: [{ from: "player", text: big, turn: 0 }] } });
     const prompt = advisorPrompt(sc, s, "now");
     assert.ok(prompt.length < 30_000, `prompt is ${prompt.length} chars`);

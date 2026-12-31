@@ -123,7 +123,8 @@ export const LastElectionSchema = z
   .object({ date: DATE, won: z.boolean(), summary: z.string(), results: z.array(ranged.ResultRow) })
   .strict();
 
-export const ThreadSchema = z
+/** The four fields every thread has, and the shape genesis returns. */
+export const ThreadCoreSchema = z
   .object({
     id: z.string().min(1),
     title: z.string(),
@@ -131,6 +132,26 @@ export const ThreadSchema = z
     summary: z.string(),
   })
   .strict();
+
+export const ThreadOriginSchema = z.enum(["player", "world"]);
+
+export const ThreadUpdateEntrySchema = z.object({ turn: z.number().int(), date: z.string(), text: z.string() }).strict();
+
+/** A storyline as stored in the save (spec 006). */
+export const ThreadSchema = ThreadCoreSchema.extend({
+  origin: ThreadOriginSchema,
+  owner: z.string().nullable(),
+  nextStep: z.string(),
+  updates: z.array(ThreadUpdateEntrySchema),
+}).strict();
+
+/** A storyline as the turn reply reports it: the new fields default so a thinner reply still parses. */
+export const ThreadReportSchema = ThreadCoreSchema.extend({
+  origin: ThreadOriginSchema.default("world"),
+  owner: z.string().nullable().default(null),
+  nextStep: z.string().default(""),
+  update: z.string().default(""),
+}).strict();
 
 export const LogEntrySchema = z
   .object({
@@ -158,6 +179,8 @@ export const AdvisorEntrySchema = z
     date: z.string(),
     kind: z.enum(["question", "review", "brief"]),
     proposedOrders: z.string().nullable(),
+    // spec 006: entries sharing an id are one conversation with the advisor
+    conversation: z.string(),
   })
   .strict();
 
@@ -215,7 +238,7 @@ export const GenesisSchema = z
     factions: z.array(loose.Faction),
     cast: z.array(loose.Character),
     relations: z.array(loose.Relation),
-    threads: z.array(ThreadSchema),
+    threads: z.array(ThreadCoreSchema),
     chronicle: z.string().min(1),
     openingNarrative: z.string().min(1),
     suggestions: z.array(z.string()),
@@ -282,7 +305,7 @@ export const TurnResultSchema = z
         })
         .strict(),
     ),
-    threadUpdates: z.array(ThreadSchema),
+    threadUpdates: z.array(ThreadReportSchema),
     messages: z.array(z.object({ characterId: z.string(), text: z.string() }).strict()),
     loreAdd: z.array(z.object({ keys: z.array(z.string()), text: z.string() }).strict()),
     chronicleAdd: z.string(),
@@ -352,6 +375,7 @@ export type Faction = z.infer<typeof FactionSchema>;
 export type Character = z.infer<typeof CharacterSchema>;
 export type Relation = z.infer<typeof RelationSchema>;
 export type Thread = z.infer<typeof ThreadSchema>;
+export type ThreadReport = z.infer<typeof ThreadReportSchema>;
 export type LoreEntry = z.infer<typeof LoreEntrySchema>;
 export type LogEntry = z.infer<typeof LogEntrySchema>;
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { cleanIso, isoByName, nameByIso } from "./countries.ts";
 import { addMonths, addYears, advanceDate, dateLabel, daysBetween, isValidDate } from "./dates.ts";
 import { addLore } from "./lore.ts";
@@ -31,6 +32,8 @@ export const MAX_POLLS = 6;
 export const MAX_CAST = 24;
 export const MAX_THREADS = 40;
 const MAX_CHAT_KEEP = 200;
+export const MAX_THREAD_UPDATES = 8;
+const MAX_UPDATE_CHARS = 300;
 
 function pushMemory(memory: string[], note: string | null | undefined): string[] {
   const t = typeof note === "string" ? note.trim() : "";
@@ -99,7 +102,7 @@ export function buildWorld(
     factions: uniqueById(g.factions).map((f) => ({ ...f, influence: clampPct(f.influence) })),
     cast: uniqueById(g.cast).slice(0, MAX_CAST).map((c) => cleanCharacter({ ...c, memory: [] })),
     relations,
-    threads: uniqueById(g.threads),
+    threads: uniqueById(g.threads).map((t) => ({ ...t, origin: "world" as const, owner: null, nextStep: "", updates: [] })),
     chronicle: g.chronicle,
     log: [
       { turn: 0, date: meta.date, kind: "turn", title: `${g.playerTitle}: the mandate begins`, text: g.openingNarrative },
@@ -282,11 +285,23 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
     }
   }
 
-  let threads: Thread[] = state.threads.map((t) => ({ ...t }));
+  let threads: Thread[] = state.threads.map((t) => ({ ...t, updates: t.updates.map((x) => ({ ...x })) }));
   for (const u of r.threadUpdates) {
     const i = threads.findIndex((t) => t.id === u.id);
-    if (i >= 0) threads[i] = { ...u };
-    else threads.push({ ...u });
+    const old = i >= 0 ? threads[i]! : undefined;
+    const text = u.update.trim().slice(0, MAX_UPDATE_CHARS);
+    const next: Thread = {
+      id: u.id,
+      title: u.title,
+      status: u.status,
+      summary: u.summary,
+      origin: old ? old.origin : u.origin, // a storyline keeps the origin it was opened with
+      owner: u.owner && cast.some((c) => c.id === u.owner) ? u.owner : (old?.owner ?? null),
+      nextStep: u.status === "resolved" ? "" : u.nextStep.trim(),
+      updates: [...(old?.updates ?? []), ...(text ? [{ turn, date, text }] : [])].slice(-MAX_THREAD_UPDATES),
+    };
+    if (old) threads[i] = next;
+    else threads.push(next);
   }
   if (threads.length > MAX_THREADS) {
     // drop the oldest resolved threads first so the save and the prompt stay bounded
@@ -377,7 +392,7 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
 
   const brief = r.advisorBrief.trim();
   const advisorLog = brief
-    ? [...state.advisorLog.map((e) => ({ ...e })), { question: "Turn brief", answer: brief, turn, date, kind: "brief" as const, proposedOrders: null }].slice(-MAX_ADVISOR_KEEP)
+    ? [...state.advisorLog.map((e) => ({ ...e })), { question: "Turn brief", answer: brief, turn, date, kind: "brief" as const, proposedOrders: null, conversation: `brief-${turn}` }].slice(-MAX_ADVISOR_KEEP)
     : state.advisorLog.map((e) => ({ ...e }));
 
   return {
@@ -441,12 +456,13 @@ export function applyAdvisor(
   question: string,
   reply: AdvisorReply,
   kind: "question" | "review" = "question",
+  conversation: string = randomUUID(),
   now: string = new Date().toISOString(),
 ): WorldState {
   const proposed = reply.proposedOrders?.trim() ? reply.proposedOrders.trim().slice(0, 4000) : null;
   const advisorLog = [
     ...state.advisorLog.map((e) => ({ ...e })),
-    { question, answer: reply.answer, turn: state.turn, date: state.date, kind, proposedOrders: proposed },
+    { question, answer: reply.answer, turn: state.turn, date: state.date, kind, proposedOrders: proposed, conversation },
   ].slice(-MAX_ADVISOR_KEEP);
   return { ...state, updatedAt: now, advisorLog };
 }

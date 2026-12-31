@@ -117,18 +117,19 @@ export async function askAdvisor(
   question: string,
   mode: "question" | "review" = "question",
   orders = "",
+  conversation = "",
 ): Promise<WorldState> {
   const q = question.trim();
   const o = orders.trim();
   if (mode === "review" ? !o : !q) throw new GameError(mode === "review" ? "no orders to review" : "empty question");
   const reply = await provider.generate({
     system: systemPrompt(sc, "advisor"),
-    prompt: advisorPrompt(sc, state, q, mode, o),
+    prompt: advisorPrompt(sc, state, q, mode, o, conversation),
     schema: AdvisorReplySchema,
     schemaName: "AdvisorReply",
     timeoutMs: 120_000,
   });
-  return applyAdvisor(state, mode === "review" ? q || "Review my orders" : q, reply, mode);
+  return applyAdvisor(state, mode === "review" ? q || "Review my orders" : q, reply, mode, conversation || undefined);
 }
 
 /** A message to a foreign government. Free: no turn passes. Creates the channel's relation when new. */

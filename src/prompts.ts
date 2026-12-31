@@ -1,14 +1,21 @@
 import { DELTA_LIMIT, turnWindow } from "./apply.ts";
 import { loreBlock, splitCharacters, splitFactions, splitRegions, splitRelations } from "./lore.ts";
 import { dateLabel, SPAN_LABEL } from "./dates.ts";
-import type { Character, ChatMessage, Difficulty, Relation, Scenario, Span, WorldState } from "./schema.ts";
+import type { Character, ChatMessage, Difficulty, Relation, Scenario, Span, Thread, WorldState } from "./schema.ts";
 
 const TURN_MEMORY_NOTES = 5;
 const RECENT_TURNS = 2;
 const RECENT_TURN_CHARS = 1200;
 const RECENT_RESOLVED_THREADS = 3;
 const CHAT_LINES = 10;
+const THREAD_UPDATES_SENT = 2;
+const THREAD_UPDATE_CHARS = 110;
+// SC-5: a world storyline's summary already carries its state; only the player's projects send their last updates
+const REQUEST_MESSAGES = 6;
+const REQUEST_CHARS = 200;
 const ADVISOR_HISTORY = 5;
+const CONVERSATION_TURNS = 8;
+const CONVERSATION_ANSWER_CHARS = 700;
 const ADVISOR_ANSWER_CHARS = 1500;
 const NEWS_HEADLINES = 8;
 const HEADLINE_CHARS = 160;
@@ -53,8 +60,33 @@ export function triggerText(state: WorldState, ...extra: string[]): string {
   return [...extra, last, ...titles].join("\n");
 }
 
+/** An open storyline as the model sees it: empty fields left out, only the last two updates. */
+export function threadView(t: Thread) {
+  const recent = (t.origin === "player" ? t.updates.slice(-THREAD_UPDATES_SENT) : []).map((u) => `T${u.turn}: ${u.text.slice(0, THREAD_UPDATE_CHARS)}`);
+  return {
+    id: t.id,
+    title: t.title,
+    summary: t.summary, // every thread here is open: the status is not repeated
+    ...(t.origin === "player" ? { origin: "player" as const } : {}),
+    ...(t.owner ? { owner: t.owner } : {}),
+    ...(t.nextStep ? { nextStep: t.nextStep } : {}),
+    ...(recent.length ? { recent } : {}),
+  };
+}
+
+/** What the player asked cast members in chat since the last turn (the chat stamps the turn it happened in). */
+export function chatRequests(state: WorldState): string[] {
+  const out: string[] = [];
+  for (const c of state.cast) {
+    const msgs = (state.chats[c.id] ?? []).filter((m) => m.turn === state.turn);
+    if (!msgs.some((m) => m.from === "player")) continue;
+    for (const m of msgs) out.push(`${m.from === "player" ? state.playerTitle : `${c.name} (${c.id})`} to ${m.from === "player" ? `${c.name} (${c.id})` : state.playerTitle}: ${m.text.slice(0, REQUEST_CHARS)}`);
+  }
+  return out.slice(-REQUEST_MESSAGES);
+}
+
 /**
- * State view sent to the LLM: bounded regardless of game length. No log, no chats.
+ * State view sent to the LLM: bounded regardless of game length. No log; chats only as the short requests block of the turn prompt.
  * Entities named in the trigger text go in full; every other entity is one compact line (id | name | key facts).
  */
 export function compactState(state: WorldState, trigger = "") {
@@ -78,7 +110,7 @@ export function compactState(state: WorldState, trigger = "") {
     relations: { full: relations.full.map(trimRelation), others: relations.others },
     election: state.election,
     lastElection: state.lastElection,
-    openThreads: open,
+    openThreads: open.map(threadView),
     recentlyResolvedThreads: resolved.map((t) => ({ id: t.id, title: t.title, summary: t.summary })),
     chronicle: state.chronicle,
   };
@@ -117,6 +149,7 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
   if (!e.polls.length) electionLines.push("The polls are empty: fill them through pollChanges (3 to 6 parties or candidates from the real situation and the current stats, each with leader and isPlayer set, the player's flagged isPlayer true).");
   const news = recentWorldNews(state);
   const trigger = triggerText(state, orders);
+  const requests = chatRequests(state);
   return [
     `# Task: resolve one turn (TurnResult)`,
     `The game is at ${dateLabel(state.date)} (${state.date}, turn ${state.turn}). Resolve exactly ${SPAN_LABEL[span]} from ${state.date} to ${newDate}: the turn you write covers that span (turn ${state.turn + 1}). Difficulty: ${state.difficulty}.`,
@@ -136,6 +169,9 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
     `# Recent world news, for continuity (most recent last)`,
     news.length ? news.join("\n") : "(none yet)",
     "",
+    ...(requests.length
+      ? [`# What the player asked cast members in private chat since the last turn (act on it or have them explain why not; a request they agreed to that takes more than one span opens a player storyline with that cast member as owner)`, requests.join("\n"), ""]
+      : []),
     `# The player's orders for this span`,
     orders.trim() ? orders.trim() : "(none: the player gives no orders this span; the government runs on autopilot and events unfold on their own)",
     "",
@@ -182,10 +218,18 @@ export function pickAdvisor(state: WorldState): Character | null {
   return state.cast.find((c) => ADVISOR_ROLE_RE.test(c.role)) ?? null;
 }
 
-export function advisorPrompt(sc: Scenario, state: WorldState, question: string, mode: "question" | "review" = "question", orders = ""): string {
+export function advisorPrompt(
+  sc: Scenario,
+  state: WorldState,
+  question: string,
+  mode: "question" | "review" = "question",
+  orders = "",
+  conversation = "",
+): string {
   const who = pickAdvisor(state);
+  const thread = conversation ? state.advisorLog.filter((e) => e.conversation === conversation) : [];
   const history = state.advisorLog
-    .filter((e) => e.kind !== "brief")
+    .filter((e) => e.kind !== "brief" && !(conversation && e.conversation === conversation))
     .slice(-ADVISOR_HISTORY)
     .map((e) => ({
       turn: e.turn,
@@ -194,6 +238,15 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
     }));
   const news = recentWorldNews(state);
   const trigger = triggerText(state, question, orders);
+  const exchange = thread.slice(-CONVERSATION_TURNS).flatMap((e) => [
+    `${state.playerTitle}: ${e.question.slice(0, 400)}`,
+    `You: ${e.answer.length > CONVERSATION_ANSWER_CHARS ? e.answer.slice(0, CONVERSATION_ANSWER_CHARS) + "..." : e.answer}`,
+  ]);
+  const draft = orders.trim()
+    ? [`# The player's draft orders right now (their own words: build on them, never rewrite them)`, orders.trim(), ""]
+    : [];
+  const proposalRule =
+    "In proposedOrders put ONLY the order lines to add and the lines you would change (one order per line, imperative, ready to append to the draft). Never repeat or rewrite the player's draft lines that stay as they are; null when you propose no order.";
   const ask =
     mode === "review"
       ? [
@@ -203,7 +256,9 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
           "",
           "Critique them: risks, costs, who objects, what is missing. Put an improved, ready-to-paste version in proposedOrders.",
         ]
-      : [`# The player asks`, question.trim()];
+      : exchange.length
+        ? [`# The conversation so far (most recent last)`, exchange.join("\n"), "", `# The player now replies`, question.trim(), "", "Answer the reply in the same conversation: take their objection or refinement on board.", proposalRule]
+        : [`# The player asks`, question.trim(), "", proposalRule];
   return [
     `# Task: ${mode === "review" ? "review the draft orders" : "brief the player"} (AdvisorReply)`,
     `Date: ${dateLabel(state.date)} (turn ${state.turn}). The player, ${state.playerTitle}, ${mode === "review" ? "shows their adviser the orders they are about to give" : "asks their adviser a question"}. Time does not advance and nothing in the world changes.`,
@@ -221,6 +276,7 @@ export function advisorPrompt(sc: Scenario, state: WorldState, question: string,
     `# Earlier questions to you (most recent last)`,
     history.length ? JSON.stringify(history) : "(none)",
     "",
+    ...(mode === "review" ? [] : draft),
     ...ask,
     "",
     "Return the AdvisorReply JSON object now: your whole reply is that object, starting with { (prose goes inside its string fields).",

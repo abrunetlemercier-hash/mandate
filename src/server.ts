@@ -43,6 +43,7 @@ const AdvisorBody = z
     question: z.string().trim().max(2000).default(""),
     mode: z.enum(["question", "review"]).default("question"),
     orders: z.string().max(4000).default(""),
+    conversation: z.string().max(80).regex(/^[A-Za-z0-9_-]+$/).optional(),
   })
   .strict();
 const DiplomacyBody = z.object({ iso2: z.string().regex(/^[A-Z]{2}$/), text: z.string().trim().min(1).max(2000) }).strict();
@@ -197,7 +198,7 @@ export function createApp(opts: ServerOptions = {}): { server: Server; store: St
         next = await playTurn(provider, sc, state, b.orders, b.span);
       } else if (action === "advisor") {
         const b = body as z.infer<typeof AdvisorBody>;
-        next = await askAdvisor(provider, sc, state, b.question, b.mode, b.orders);
+        next = await askAdvisor(provider, sc, state, b.question, b.mode, b.orders, b.conversation);
       } else if (action === "diplomacy") {
         const b = body as z.infer<typeof DiplomacyBody>;
         next = await sendDiplomacy(provider, sc, state, b.iso2, b.text);

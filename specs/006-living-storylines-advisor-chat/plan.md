@@ -7,7 +7,7 @@
 - Request body of `POST /advisor` gains optional `conversation`; `orders` is accepted in question mode too.
 
 ## Prompts (bounded, SC-5)
-- `openThreads` sent as {id,title,status,summary,origin,owner,nextStep,recent:[last 2 updates {turn,text<=160}]}; resolved threads unchanged. Empty fields are omitted.
+- `openThreads` sent as {id,title,status,summary,origin,owner,nextStep,recent:[last 2 updates "T<n>: text" (<=110 chars)]} for PLAYER threads only (world threads send their summary, no history: needed to hold SC-5 at +10 %; measured +7 % on 10 storylines); status not repeated for open threads; resolved threads unchanged. Empty fields are omitted.
 - Turn prompt gains a "Requests made in chat this span" block: cast chat messages stamped with the current turn, last 6, 200 chars each, with character id and name.
 - Turn guidance: every open player thread gets an update every turn; world threads only when something happened; multi-span orders or agreed chat requests open a player thread with an owner and a nextStep.
 - Advisor prompt: always shows the draft orders; a conversation sends that conversation's exchange (last 8, answers trimmed) and the draft; question/conversation mode says proposedOrders holds only lines to add or changed lines; review stays a full revised draft.

@@ -17,7 +17,22 @@ export function migrate(raw: unknown): unknown {
   if (data.version === 1) data = v1ToV2(data);
   // spec 004: the lorebook (additive, same schema version)
   if (data.version === 2 && !("lore" in data)) data.lore = [];
+  if (data.version === 2) data = withStorylineFields(data);
   return data;
+}
+
+/** spec 006 (additive, same schema version): thread fields and advisor conversations. */
+function withStorylineFields(d: Obj): Obj {
+  const out = { ...d };
+  if (Array.isArray(d.threads)) {
+    out.threads = d.threads.map((t) =>
+      isObj(t) ? { origin: "world", owner: null, nextStep: "", updates: [], ...t } : t,
+    );
+  }
+  if (Array.isArray(d.advisorLog)) {
+    out.advisorLog = d.advisorLog.map((e, i) => (isObj(e) && !("conversation" in e) ? { ...e, conversation: `legacy-${i}` } : e));
+  }
+  return out;
 }
 
 function v1ToV2(d: Obj): Obj {
