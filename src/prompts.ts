@@ -149,6 +149,8 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
   if (!e.polls.length) electionLines.push("The polls are empty: fill them through pollChanges (3 to 6 parties or candidates from the real situation and the current stats, each with leader and isPlayer set, the player's flagged isPlayer true).");
   const news = recentWorldNews(state);
   const trigger = triggerText(state, orders);
+  // storylines from older saves (world, no history yet) get classified once: the model says which are the player's projects
+  const unreviewed = state.threads.filter((t) => t.status === "open" && t.origin === "world" && t.updates.length === 0).map((t) => t.id);
   const requests = chatRequests(state);
   return [
     `# Task: resolve one turn (TurnResult)`,
@@ -171,6 +173,9 @@ export function turnPrompt(sc: Scenario, state: WorldState, orders: string, span
     "",
     ...(requests.length
       ? [`# What the player asked cast members in private chat since the last turn (act on it or have them explain why not; a request they agreed to that takes more than one span opens a player storyline with that cast member as owner)`, requests.join("\n"), ""]
+      : []),
+    ...(unreviewed.length
+      ? [`# Storylines to classify (ids: ${unreviewed.join(", ")}): they carry no origin yet. Return each one this turn with origin 'player' if the player's own orders started it (with its owner, a nextStep and an update), else origin 'world'.`, ""]
       : []),
     `# The player's orders for this span`,
     orders.trim() ? orders.trim() : "(none: the player gives no orders this span; the government runs on autopilot and events unfold on their own)",

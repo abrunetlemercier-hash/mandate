@@ -46,6 +46,15 @@ describe("living storylines (A1-A3)", () => {
     assert.equal(t.nextStep, "");
   });
 
+  it("a world thread can be reclassified as the player's project, never back", () => {
+    let s = applyTurnResult(makeState(), turn({ threadUpdates: [report({ origin: "world", owner: null })] }));
+    assert.equal(s.threads.find((x) => x.id === "t-rail")!.origin, "world");
+    s = applyTurnResult(s, turn({ threadUpdates: [report({ origin: "player" })] }));
+    assert.equal(s.threads.find((x) => x.id === "t-rail")!.origin, "player");
+    s = applyTurnResult(s, turn({ threadUpdates: [report({ origin: "world" })] }));
+    assert.equal(s.threads.find((x) => x.id === "t-rail")!.origin, "player");
+  });
+
   it("a thinner reply (old shape) still parses and defaults to a world thread", () => {
     const r = TurnResultSchema.parse(fakeTurn({ threadUpdates: [{ id: "t1", title: "T", status: "open", summary: "s" }] }));
     const s = applyTurnResult(makeState(), r);

@@ -295,7 +295,7 @@ export function applyTurnResult(state: WorldState, r: TurnResult, span: Span = "
       title: u.title,
       status: u.status,
       summary: u.summary,
-      origin: old ? old.origin : u.origin, // a storyline keeps the origin it was opened with
+      origin: old && old.origin === "player" ? "player" : u.origin, // world may become player (a project the player started), never the reverse
       owner: u.owner && cast.some((c) => c.id === u.owner) ? u.owner : (old?.owner ?? null),
       nextStep: u.status === "resolved" ? "" : u.nextStep.trim(),
       updates: [...(old?.updates ?? []), ...(text ? [{ turn, date, text }] : [])].slice(-MAX_THREAD_UPDATES),
