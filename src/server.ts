@@ -277,6 +277,11 @@ if (isMain) {
   const port = Number(process.env.PORT) || 4317;
   const { server, store, killJobs } = createApp();
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { killJobs(); process.exit(0); });
+  if (process.env.MANDATE_APP) {
+    // Desktop app: our parent holds stdin open; if it dies without stopping us, stop.
+    process.stdin.on("close", () => { killJobs(); process.exit(0); });
+    process.stdin.resume();
+  }
   await store.init();
   server.requestTimeout = 0; // LLM calls are slow; the providers enforce their own timeouts
   server.listen(port, HOST, () => console.log(`Mandate listening on http://${HOST}:${port}`));
