@@ -15,7 +15,7 @@ tool for you from its **AI engine** menu.
 |---|---|
 | Mac with Apple silicon (M1 or newer) | `Mandate-<version>-arm64.dmg` |
 | Mac with an Intel chip | `Mandate-<version>.dmg` |
-| Windows | `Mandate Setup <version>.exe` |
+| Windows | `Mandate-Setup-<version>.exe` |
 | Linux | `Mandate-<version>.AppImage` |
 
 The app is not signed yet, so your system asks you to confirm the first time you open it:
