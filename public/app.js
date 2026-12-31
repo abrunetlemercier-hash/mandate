@@ -30,6 +30,9 @@ const S = {
   timer: null,
   draft: "",            // orders draft, survives re-renders
   advDraft: "",         // advisor question draft
+  undo: null,           // {draft}: the orders draft before the last change made from the advisor
+  replyTo: null,        // advisor conversation id whose reply box is open
+  replyDraft: "",       // text typed in that reply box
   span: loadSpan(),
   typeNarr: false,      // type the narrative in on the next render
   flashAdv: false,      // highlight the newest advisor entry on the next render
@@ -873,7 +876,6 @@ function renderPlay() {
   const centre = h("div", { class: "col" }, mapSection(st), narrativeSection(st), ordersSection(st), advisorSection(st));
 
   // right
-  const threads = [...st.threads].sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1));
   const cast = section("Cast", st.cast.map((c) => {
     const unread = hasNewMessage(st, c.id);
     return h("button", { class: "cast-item", type: "button", onclick: () => openChat(c.id) },
@@ -881,16 +883,14 @@ function renderPlay() {
         h("span", { class: "mono dim" }, Math.round(c.loyalty))),
       h("div", { class: "sub" }, c.role + " · " + c.mood), bar(c.loyalty, levelClass(c.loyalty)));
   }));
-  const thr = section("Storylines", threads.length ? threads.map((t) => h("div", { class: "item" },
-    h("div", { class: "head" }, h("span", { class: "name" }, t.title), h("span", { class: "tag " + t.status }, t.status)),
-    h("div", { class: "sub" }, t.summary))) : h("p", { class: "dim" }, "None."));
+  const thr = storylinesSection(st);
   const right = h("div", { class: "col" }, diplomacySection(st), cast, thr);
 
   $("app").replaceChildren(h("div", { class: "play" }, left, centre, right, logSection(st)));
   if ($("orders")) $("orders").value = S.draft;
   POST.forEach((fn) => fn()); POST = [];
   S.prevStats = null; S.prevPolls = null; S.typeNarr = false;
-  if (S.flashAdv) { S.flashAdv = false; const f = document.querySelector(".adv-entry"); if (f) f.classList.add("flash"); }
+  if (S.flashAdv) { S.flashAdv = false; const f = document.querySelector(".conv[open] .adv-entry:last-of-type"); if (f) f.classList.add("flash"); }
   if (S.openChat) renderDrawer();
   const modalOpen = !$("modal").hidden;
   if (S.pendingResults && !modalOpen) {
@@ -917,6 +917,27 @@ function hasNewMessage(st, id) {
 }
 
 // ---------- ticker ----------
+const threadRank = (t) => (t.status !== "open" ? 2 : t.origin === "player" ? 0 : 1);
+function storylinesSection(st) {
+  const threads = [...(st.threads || [])].map((t, i) => [t, i]).sort((a, b) => threadRank(a[0]) - threadRank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  const nameOf = (id) => { const c = st.cast.find((x) => x.id === id); return c ? c.name : ""; };
+  const item = (t) => {
+    const ups = t.updates || [];
+    const latest = ups[ups.length - 1];
+    const owner = t.owner ? nameOf(t.owner) : "";
+    const mine = t.origin === "player";
+    return h("div", { class: "item story" + (mine ? " mine" : "") },
+      h("div", { class: "head" }, h("span", { class: "name" }, t.title, mine ? h("span", { class: "tag yours" }, "your project") : null), h("span", { class: "tag " + oneOf(t.status, ["open", "resolved"], "open") }, t.status)),
+      owner ? h("div", { class: "sub" }, "Owner: " + owner) : null,
+      h("div", { class: "sub" }, t.summary),
+      t.status === "open" && t.nextStep ? h("div", { class: "next" }, h("b", {}, "Next: "), t.nextStep) : null,
+      latest ? h("div", { class: "latest" }, h("span", { class: "dim mono" }, `T${latest.turn} `), latest.text, latest.turn === st.turn && st.turn > 0 ? h("span", { class: "badge" }, "new") : null) : null,
+      ups.length > 1 ? h("details", { class: "history" }, h("summary", {}, `History (${ups.length - 1} earlier)`),
+        ups.slice(0, -1).reverse().map((u) => h("div", { class: "sub" }, h("span", { class: "mono" }, `T${u.turn} `), u.text))) : null);
+  };
+  return section("Storylines", threads.length ? threads.map(item) : h("p", { class: "dim" }, "None."));
+}
+
 function renderTicker(st) {
   const tk = $("ticker"), news = latestNews(st);
   if (!news.length) { tk.hidden = true; S.tickSig = null; return; }
@@ -1069,7 +1090,7 @@ function narrativeSection(st) {
 
 function ordersSection(st) {
   const ta = h("textarea", { id: "orders", class: "orders", maxlength: "4000", placeholder: "Write your orders for the coming period…" });
-  ta.addEventListener("input", () => { S.draft = ta.value; });
+  ta.addEventListener("input", () => { S.draft = ta.value; setUndo(null); });
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); endTurn(); } });
   const over = st.gameOver && st.gameOver.over;
   const chips = h("div", { class: "chips" }, (st.suggestions || []).map((s) => h("button", { class: "chip", type: "button", title: s, onclick: () => {
@@ -1077,7 +1098,8 @@ function ordersSection(st) {
   } }, s)));
   const spanSel = h("select", { id: "span", "aria-label": "Turn length", onchange: (e) => { S.span = e.target.value; try { localStorage.setItem("mandate.span", S.span); } catch { /* ignore */ } } },
     SPANS.map(([k, t]) => h("option", { value: k, selected: k === S.span }, t)));
-  return section("Orders", chips, ta, h("div", { class: "actions" },
+  const undo = h("button", { id: "undo-orders", class: "undo", type: "button", hidden: !S.undo, title: "Put your orders back exactly as they were before the advisor's change", onclick: undoOrders }, "Undo");
+  return section("Orders", chips, ta, h("div", { class: "undo-row" }, undo), h("div", { class: "actions" },
     h("label", { class: "span-l" }, "Advance", spanSel),
     h("span", { class: "grow" }),
     h("button", { type: "button", disabled: over, onclick: reviewOrders, title: "Your advisor critiques the draft before you commit" }, "Review with advisor"),
@@ -1087,49 +1109,120 @@ function ordersSection(st) {
 
 const ADVISOR_ROLE_RE = /chief of staff|cabinet|adviser|advisor/i;
 const KIND_LABEL = { question: "Question", review: "Review", brief: "Turn brief" };
+
+/** Advisor entries grouped by conversation, the most recently active first; entries stay in the order they were asked. */
+function advisorConversations(log) {
+  const byId = new Map();
+  log.forEach((e, i) => {
+    const id = e.conversation || `legacy-${i}`;
+    if (!byId.has(id)) byId.set(id, { id, entries: [], last: i });
+    const c = byId.get(id); c.entries.push(e); c.last = i;
+  });
+  return [...byId.values()].sort((a, b) => b.last - a.last);
+}
+
 function advisorSection(st) {
   const who = st.cast.find((c) => ADVISOR_ROLE_RE.test(c.role));
-  const log = st.advisorLog || [];
-  const ta = h("textarea", { id: "advisor-q", class: "advisor-q", maxlength: "2000", rows: "2", placeholder: "Ask your advisor: what are the options, the risks, who will object? No turn passes." });
+  const ta = h("textarea", { id: "advisor-q", class: "advisor-q", maxlength: "2000", rows: "2", placeholder: "New question for your advisor: what are the options, the risks, who will object? No turn passes." });
   ta.addEventListener("input", () => { S.advDraft = ta.value; });
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askAdvisor(); } });
   ta.value = S.advDraft;
   const hist = h("div", { class: "advisor-log" });
-  for (const e of log.slice().reverse()) {
-    const kind = oneOf(e.kind, Object.keys(KIND_LABEL), "question");
-    const ans = h("div", { class: "narr" });
-    ans.innerHTML = renderMarkdown(e.answer); // escaped first, see renderMarkdown
-    const q = e.question || (kind === "review" ? "Review of your draft orders" : kind === "brief" ? "Turn brief" : "");
-    hist.append(h("div", { class: "adv-entry " + kind }, h("div", { class: "adv-q" }, h("span", { class: "kind " + kind }, KIND_LABEL[kind]), " ",
-      h("small", { class: "dim" }, `T${e.turn} ${e.date}`), " ", kind === "brief" ? null : q), ans,
-      e.proposedOrders ? h("button", { type: "button", class: "use", onclick: () => useAsOrders(e.proposedOrders) }, "Use as orders") : null));
-  }
+  advisorConversations(st.advisorLog || []).forEach((conv, idx) => hist.append(conversationView(conv, idx === 0)));
   const sec = section("Advisor",
     h("div", { class: "sub dim" }, who ? `${who.name}, ${who.role}` : "Your Chief of Staff"),
     ta,
-    h("div", { class: "actions" }, h("span", { class: "dim" }, "Time does not advance"), h("button", { class: "primary", type: "button", onclick: askAdvisor }, "Ask")),
+    h("div", { class: "actions" }, h("span", { class: "dim" }, "Time does not advance"), h("button", { class: "primary", type: "button", onclick: () => askAdvisor() }, "New question")),
     hist);
   sec.id = "advisor-sec";
   return sec;
 }
 
-function useAsOrders(text) {
-  S.draft = text;
+function conversationView(conv, newest) {
+  const first = conv.entries[0];
+  const kindOf = (e) => oneOf(e.kind, Object.keys(KIND_LABEL), "question");
+  const title = (e) => e.question || (kindOf(e) === "review" ? "Review of your draft orders" : kindOf(e) === "brief" ? "Turn brief" : "");
+  const entries = conv.entries.map((e, i) => {
+    const kind = kindOf(e);
+    const ans = h("div", { class: "narr" });
+    ans.innerHTML = renderMarkdown(e.answer); // escaped first, see renderMarkdown
+    return h("div", { class: "adv-entry " + kind + (i > 0 ? " follow" : "") },
+      h("div", { class: "adv-q" }, h("span", { class: "kind " + kind }, i > 0 ? "Reply" : KIND_LABEL[kind]), " ",
+        h("small", { class: "dim" }, `T${e.turn} ${e.date}`), " ", kind === "brief" ? null : title(e)), ans,
+      e.proposedOrders ? h("div", { class: "adv-proposal" },
+        h("pre", { class: "proposal" }, e.proposedOrders),
+        h("button", { type: "button", class: "use", onclick: () => changeOrders(e.proposedOrders, "add"), title: "Append these lines to your orders; nothing you wrote is removed" }, "Add to orders"),
+        kind === "review" ? h("button", { type: "button", class: "use alt", onclick: () => changeOrders(e.proposedOrders, "replace"), title: "Swap your draft for this revised version (you can undo)" }, "Replace my draft") : null) : null);
+  });
+  const replying = S.replyTo === conv.id;
+  const reply = replying
+    ? (() => {
+        const rt = h("textarea", { id: "advisor-reply", class: "advisor-q", maxlength: "2000", rows: "2", placeholder: "Answer your advisor: push back, ask for another option, refine the orders…" });
+        rt.value = S.replyDraft;
+        rt.addEventListener("input", () => { S.replyDraft = rt.value; });
+        rt.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askAdvisor(conv.id); } });
+        POST.push(() => rt.focus({ preventScroll: true }));
+        return h("div", { class: "reply-box" }, rt, h("div", { class: "actions" },
+          h("button", { type: "button", onclick: () => { S.replyTo = null; renderPlay(); } }, "Cancel"),
+          h("button", { class: "primary", type: "button", onclick: () => askAdvisor(conv.id) }, "Send reply")));
+      })()
+    : h("button", { type: "button", class: "reply", onclick: () => { S.replyTo = conv.id; S.replyDraft = ""; renderPlay(); } }, "Reply");
+  const body = h("div", { class: "conv-body" }, entries, reply);
+  return h("details", { class: "conv", open: newest || replying }, h("summary", {}, h("span", { class: "kind " + kindOf(first) }, KIND_LABEL[kindOf(first)]), " ",
+    trunc(title(first), 70), conv.entries.length > 1 ? h("small", { class: "dim" }, `  · ${conv.entries.length} messages`) : null), body);
+}
+
+/** Lines of `proposed` that are not already a line of `draft` (compared trimmed), appended on new lines. Never removes anything. */
+function mergeOrders(draft, proposed) {
+  const have = new Set(draft.split("\n").map((l) => l.trim()).filter(Boolean));
+  const add = [];
+  for (const raw of String(proposed).split("\n")) {
+    const l = raw.trim();
+    if (!l || have.has(l)) continue;
+    have.add(l); add.push(raw.trimEnd());
+  }
+  if (!add.length) return draft;
+  return draft.trim() ? draft.replace(/\s+$/, "") + "\n" + add.join("\n") : add.join("\n");
+}
+
+function setUndo(prev) {
+  S.undo = prev == null ? null : { draft: prev };
+  const b = $("undo-orders"); if (b) b.hidden = !S.undo;
+}
+
+function changeOrders(text, how) {
   const ta = $("orders"); if (!ta) return;
-  ta.value = text;
+  const prev = ta.value;
+  const next = how === "replace" ? String(text) : mergeOrders(prev, text);
+  if (next === prev) { toast("Already in your orders", "Every line of that proposal is already in your draft."); return; }
+  ta.value = next; S.draft = next; setUndo(prev);
   ta.scrollIntoView({ block: "center", behavior: prefersMotion() ? "smooth" : "auto" });
   ta.focus({ preventScroll: true });
   ta.classList.remove("flash"); void ta.offsetWidth; ta.classList.add("flash");
   setTimeout(() => ta.classList.remove("flash"), 1600);
 }
 
-async function askAdvisor() {
+function undoOrders() {
+  if (!S.undo) return;
+  const ta = $("orders"); if (!ta) return;
+  ta.value = S.undo.draft; S.draft = S.undo.draft; setUndo(null);
+  ta.focus({ preventScroll: true });
+}
+
+async function askAdvisor(conversation) {
   const st = S.state; if (!st || S.busy) return;
-  const question = ($("advisor-q") ? $("advisor-q").value : S.advDraft).trim();
+  const reply = typeof conversation === "string";
+  const box = $(reply ? "advisor-reply" : "advisor-q");
+  const question = (box ? box.value : reply ? S.replyDraft : S.advDraft).trim();
   if (!question) return;
-  const next = await withBusy("Your advisor is thinking", () => api("POST", `/api/saves/${st.id}/advisor`, { question, mode: "question", orders: "" }));
+  const orders = ($("orders") ? $("orders").value : S.draft).trim();
+  S.draft = $("orders") ? $("orders").value : S.draft;
+  const body = { question, mode: "question", orders };
+  if (reply) body.conversation = conversation;
+  const next = await withBusy("Your advisor is thinking", () => api("POST", `/api/saves/${st.id}/advisor`, body));
   if (!next) return;
-  S.state = next; S.advDraft = ""; S.flashAdv = true;
+  S.state = next; S.flashAdv = true;
+  if (reply) { S.replyTo = null; S.replyDraft = ""; } else S.advDraft = "";
   renderPlay();
 }
 
@@ -1156,7 +1249,7 @@ async function endTurn() {
   if (!next) return;
   S.delta = {};
   for (const k of [...STAT_KEYS, "treasury"]) S.delta[k] = next.stats[k] - prev[k];
-  S.state = next; S.draft = ""; S.prevStats = prev; S.prevPolls = prevPolls; S.typeNarr = true;
+  S.state = next; S.draft = ""; S.undo = null; S.replyTo = null; S.prevStats = prev; S.prevPolls = prevPolls; S.typeNarr = true;
   S.pendingResults = next.lastElection && next.lastElection.date !== prevElec ? next.lastElection : null;
   S.pendingToasts = turnToasts(next);
   renderPlay();
