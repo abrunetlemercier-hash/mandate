@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -73,5 +73,23 @@ describe("ClaudeCliProvider without --json-schema (spec 004 change 1)", () => {
     process.env.CLAUDE_BIN = f.bin;
     await assert.rejects(() => new ClaudeCliProvider().generate(req), (e: unknown) => e instanceof LLMError && /after one retry/.test(e.message));
     assert.equal(f.calls().length, 2);
+  });
+});
+
+describe("ClaudeCliProvider inside the desktop app (MANDATE_APP)", () => {
+  it("passes the system prompt through a file, not the command line, and removes the file", async () => {
+    const f = fakeClaude(['{"a":"x","n":2}']);
+    process.env.CLAUDE_BIN = f.bin;
+    process.env.MANDATE_APP = "1";
+    try {
+      await new ClaudeCliProvider("sonnet").generate(req);
+    } finally {
+      delete process.env.MANDATE_APP;
+    }
+    const [c] = f.calls();
+    assert.ok(!c!.args.includes("--system-prompt"));
+    const file = c!.args[c!.args.indexOf("--system-prompt-file") + 1]!;
+    assert.ok(file.endsWith("system.txt"));
+    assert.ok(!existsSync(file));
   });
 });

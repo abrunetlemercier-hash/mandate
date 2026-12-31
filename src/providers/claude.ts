@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { toStrictJsonSchema } from "../schema.ts";
 import { DEFAULT_TIMEOUT_MS, parseJsonLoose, runCli } from "./exec.ts";
 import { LLMError, type GenerateRequest, type LLMProvider } from "./types.ts";
@@ -47,10 +50,23 @@ export class ClaudeCliProvider implements LLMProvider {
   private async call(system: string, prompt: string, timeoutMs: number): Promise<string> {
     const bin = process.env.CLAUDE_BIN || "claude";
     // No --bare: it skips the keychain and breaks subscription auth.
+    // Inside the desktop app the system prompt goes through a file: Windows caps a command line at ~32 KB.
+    const viaFile = Boolean(process.env.MANDATE_APP);
+    const dir = viaFile ? await mkdtemp(join(tmpdir(), "mandate-claude-")) : null;
+    try {
+      const promptFile = dir ? join(dir, "system.txt") : null;
+      if (promptFile) await writeFile(promptFile, system, "utf8");
+      return await this.run(bin, promptFile ? ["--system-prompt-file", promptFile] : ["--system-prompt", system], prompt, timeoutMs);
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  private async run(bin: string, systemArgs: string[], prompt: string, timeoutMs: number): Promise<string> {
     const args = [
       "-p",
       "--output-format", "json",
-      "--system-prompt", system,
+      ...systemArgs,
       "--tools", "",
       "--strict-mcp-config",
       "--setting-sources", "",

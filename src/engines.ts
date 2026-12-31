@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
-import { llmCwd, runCli } from "./providers/exec.ts";
+import { llmCwd, resolveForSpawn, runCli } from "./providers/exec.ts";
 import type { LLMProvider } from "./providers/types.ts";
 import type { Settings } from "./schema.ts";
 
@@ -139,10 +139,28 @@ export interface Spawned {
 /** Starts a process (no shell, stdin ignored). Injected in tests so npm and the real CLIs never run. */
 export type Spawner = (cmd: string, args: string[], opts: SpawnOpts) => Spawned;
 
-export const defaultSpawner: Spawner = (cmd, args, opts) => {
-  const child = spawn(cmd, args, { cwd: llmCwd(), stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], env: process.env });
+/**
+ * The install command. Inside the desktop app (MANDATE_NPM_CLI set) it runs the bundled npm with the app's
+ * own Node into the app's engines folder, so no system Node or npm is needed. Otherwise: plain `npm`.
+ */
+export function installCommand(pkg: string, env: NodeJS.ProcessEnv = process.env): { cmd: string; args: string[] } {
+  const cli = env.MANDATE_NPM_CLI;
+  if (!cli) return { cmd: "npm", args: ["install", "-g", pkg] };
+  const prefix = env.MANDATE_ENGINES_DIR ? ["--prefix", env.MANDATE_ENGINES_DIR] : [];
+  return { cmd: env.MANDATE_NODE || process.execPath, args: [cli, "install", "-g", ...prefix, pkg] };
+}
+
+export const defaultSpawner: Spawner = (cmd0, args0, opts) => {
   let settle: (r: { code: number | null; error?: string }) => void = () => {};
   const exit = new Promise<{ code: number | null; error?: string }>((r) => (settle = r));
+  let target: { cmd: string; args: string[] };
+  try {
+    target = resolveForSpawn(cmd0, args0);
+  } catch (e) {
+    settle({ code: null, error: e instanceof Error ? e.message : String(e) });
+    return { exit, kill: () => {} };
+  }
+  const child = spawn(target.cmd, target.args, { cwd: llmCwd(), stdio: [opts.stdin ? "pipe" : "ignore", "pipe", "pipe"], env: process.env });
   const timer = setTimeout(() => {
     child.kill("SIGKILL");
     settle({ code: null, error: `timed out after ${Math.round(opts.timeoutMs / 60_000)} min` });
@@ -200,7 +218,8 @@ export function makeInstaller(spawner: Spawner, detect: (fresh?: boolean) => Pro
       if (!info.installed) {
         job.phase = "installing";
         job.message = `Installing ${name} with npm (this can take a minute)…`;
-        const r = await exec("npm", ["install", "-g", spec.pkg], INSTALL_TIMEOUT_MS, false);
+        const ic = installCommand(spec.pkg);
+        const r = await exec(ic.cmd, ic.args, INSTALL_TIMEOUT_MS, false);
         if (r.error && /ENOENT/.test(r.error)) return fail("npm was not found. Install Node from https://nodejs.org, then try again, or use the manual steps.");
         if (r.error) return fail(`The install failed: ${r.error}.`);
         if (r.code !== 0) {
