@@ -12,17 +12,74 @@
     "start": "tsx src/server.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "build:server": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.mjs"
+    "build:server": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.mjs",
+    "app": "npm run build:server && electron .",
+    "dist": "npm run build:server && electron-builder"
   },
-  "dependencies": {
+  "devDependencies": {
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "zod": "^4.6.7"
   },
-  "devDependencies": {
-    "electron": "^45.8.3",
-    "electron-builder": "^26.18.0",
-    "esbuild": "^0.28.2"
+  "dependencies": {
+    "npm": "^12.2.3"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "io.github.abrunetlemercier-hash.mandate",
+    "productName": "Mandate",
+    "asar": false,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "public/**",
+      "scenarios/**",
+      "electron/**",
+      "build/icon.png",
+      "package.json",
+      "node_modules/npm/**"
+    ],
+    "mac": {
+      "category": "public.app-category.games",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Game"
+    }
   }
 }
