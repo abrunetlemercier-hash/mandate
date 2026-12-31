@@ -7,7 +7,7 @@ Original game, no hosted service, no API keys.
 
 ## Download
 
-Get the app from the [Releases page](https://github.com/abrunetlemercier-hash/mandate/releases/latest). No Terminal, no Node,
+Get the app from **<https://mandate-game-cai.pages.dev>** or the [Releases page](https://github.com/abrunetlemercier-hash/mandate/releases/latest). No Terminal, no Node,
 no git. You still need **one** subscription (Claude Pro/Max or ChatGPT Plus/Pro); the app installs and signs in the AI
 tool for you from its **AI engine** menu.
 
