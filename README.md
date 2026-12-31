@@ -5,11 +5,39 @@ and every turn is played by an LLM: it writes what happens, moves the stats, pla
 and voices a scheming cast of ministers, generals, rivals and journalists you can message at any time.
 Original game, no hosted service, no API keys.
 
+## Download
+
+Get the app from the [Releases page](https://github.com/abrunetlemercier-hash/mandate/releases/latest). No Terminal, no Node,
+no git. You still need **one** subscription (Claude Pro/Max or ChatGPT Plus/Pro); the app installs and signs in the AI
+tool for you from its **AI engine** menu.
+
+| Your computer | Download |
+|---|---|
+| Mac with Apple silicon (M1 or newer) | `Mandate-<version>-arm64.dmg` |
+| Mac with an Intel chip | `Mandate-<version>.dmg` |
+| Windows | `Mandate Setup <version>.exe` |
+| Linux | `Mandate-<version>.AppImage` |
+
+The app is not signed yet, so your system asks you to confirm the first time you open it:
+
+- **macOS:** open the `.dmg`, drag Mandate to Applications, and open it. macOS says it cannot verify the app: open
+  **System Settings > Privacy & Security**, scroll down, click **Open Anyway** next to Mandate, and confirm.
+  You only do this once.
+- **Windows:** run the installer. If a blue "Windows protected your PC" box appears, click **More info**, then **Run anyway**.
+- **Linux:** make the file executable (right-click > Properties > Allow executing, or `chmod +x Mandate-*.AppImage`),
+  then double-click it.
+
+Your saves and settings are stored in your user data folder (macOS `~/Library/Application Support/Mandate`,
+Windows `%APPDATA%\Mandate`, Linux `~/.config/Mandate`), not inside the app, so a new version never touches them.
+To update, download the new version and install it over the old one.
+
+Prefer the command line? Use the installer below.
+
 ## Quick start
 
 You need **one** of these subscriptions: Claude Pro/Max, or ChatGPT Plus/Pro. No API keys.
 
-### One command
+### One command (alternative to the download)
 
 On macOS or Linux, paste this in a terminal:
 

@@ -4,4 +4,4 @@
 - [X] T3 electron/main.cjs: single instance, free port, server child, node shim, PATH, loading/error page, external links, clean quit.
 - [X] T4 electron-builder config, icon, `npm run app` / `npm run dist`; build the macOS dmg locally and run the packaged app.
 - [X] T5 release.yml workflow.
-- [ ] T6 README Download section.
+- [X] T6 README Download section.
